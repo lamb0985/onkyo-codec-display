@@ -4,13 +4,13 @@ services:
     container_name: ocd
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "8080:8080" # HOST:WEBUI_PORT; change host port independently
     environment:
       PUID: "1000"
       PGID: "100"
       UMASK: "002"
-      ONKYOIP: "192.168.1.100"
-      ONKYOPORT: "60128"
+      ONKYO_IP: "192.168.1.100"
+      WEBUI_PORT: "8080"
       POLL_INTERVAL: "5"
       DISPLAY_MODE: "LISTENING_MODE"
       RESTORE_ON_NO_AUDIO: "True"

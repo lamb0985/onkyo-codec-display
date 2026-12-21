@@ -11,13 +11,14 @@
   <Overview>Onkyo Display Manager automatically updates input names to show the active audio format or listening mode.</Overview>
   <Category>Tools: MediaApp:Other</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <Config Name="WebUI" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false">Web interface port</Config>
+  <Config Name="WebUI" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false">Host WebUI port (container port 8080)</Config>
+  <Config Name="Internal WebUI port" Target="WEBUI_PORT" Default="8080" Type="Variable" Display="advanced" Required="true" Mask="false">Keep at 8080 with the default bridge port mapping; for a dedicated LAN IP, change this listening port directly. If changing in bridge mode, also change the container port mapping.</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/ocd" Mode="rw" Type="Path" Display="always" Required="false" Mask="false">Persistent configuration</Config>
-  <Config Name="PUID" Target="PUID" Default="1000" Type="Variable" Display="advanced" Required="true" Mask="false">Application UID</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Type="Variable" Display="advanced" Required="true" Mask="false">Application UID</Config>
   <Config Name="PGID" Target="PGID" Default="100" Type="Variable" Display="advanced" Required="true" Mask="false">Application GID</Config>
   <Config Name="UMASK" Target="UMASK" Default="002" Type="Variable" Display="advanced" Required="true" Mask="false">Octal file creation mask</Config>
-  <Config Name="Receiver IP" Target="ONKYOIP" Default="" Type="Variable" Display="always" Required="false" Mask="false">Onkyo IP address; can also set in UI</Config>
-  <Config Name="Receiver port" Target="ONKYOPORT" Default="60128" Type="Variable" Display="advanced" Required="true" Mask="false">eISCP TCP port</Config>
+  <Config Name="Receiver IP" Target="ONKYO_IP" Default="" Type="Variable" Display="always" Required="false" Mask="false">Onkyo IP address; can also set in UI</Config>
+  <Config Name="Receiver port" Target="ONKYO_PORT" Default="60128" Type="Variable" Display="advanced" Required="true" Mask="false">eISCP TCP port</Config>
   <Config Name="Poll interval" Target="POLL_INTERVAL" Default="5" Type="Variable" Display="always" Required="true" Mask="false">Seconds between checks</Config>
   <Config Name="Require authentication" Target="REQUIRE_AUTH" Default="True" Type="Variable" Display="advanced" Required="true" Mask="false">Enable Basic authentication</Config>
   <Config Name="Auth username" Target="AUTH_USER" Default="admin" Type="Variable" Display="advanced" Required="false" Mask="false">Username</Config>

@@ -9,10 +9,23 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from app import Store,Manager,handler,validate_auth
+from app import Store,Manager,handler,validate_auth,receiver_address,receiver_port,webui_port
 from entrypoint import runtime_config
 
 class AuthTest(unittest.TestCase):
+    def test_environment_names(self):
+        for variables, expected in (
+            ({}, ("", 60128, 8080)),
+            ({"ONKYOIP":"legacy", "ONKYOPORT":"60129", "WEB_PORT":"8091"}, ("legacy",60129,8091)),
+            ({"ONKYO_IP":"new", "ONKYOIP":"old", "ONKYO_PORT":"60130", "ONKYOPORT":"60129", "WEBUI_PORT":"8090", "WEB_PORT":"8091"}, ("new",60130,8090)),
+            ({"RECEIVER_IP":"fallback"}, ("fallback",60128,8080)),
+        ):
+            with patch.dict("os.environ", variables, clear=True):
+                self.assertEqual((receiver_address(),receiver_port(),webui_port()),expected)
+        for value in ("0", "65536", "invalid"):
+            with patch.dict("os.environ", {"WEBUI_PORT":value}, clear=True):
+                with self.assertRaises(ValueError):webui_port()
+
     def test_runtime(self):
         self.assertEqual(runtime_config({}),(1000,100,0o002))
         self.assertEqual(runtime_config({"PUID":"123","PGID":"456","UMASK":"027"}),(123,456,0o027))

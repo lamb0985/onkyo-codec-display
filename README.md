@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.0.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.1.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -22,7 +22,8 @@ services:
       PUID: "1000"
       PGID: "100"
       UMASK: "002"
-      ONKYOIP: "192.168.1.100"
+      ONKYO_IP: "192.168.1.100"
+      WEBUI_PORT: "8080"
       POLL_INTERVAL: "5"
       DISPLAY_MODE: "LISTENING_MODE"
       REQUIRE_AUTH: "True"
@@ -32,7 +33,7 @@ services:
       - ./config:/config
 ```
 
-Replace the example address with your receiver's address. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. The config mount is optional; removing an unmounted container discards its settings and original-name backups.
+Replace the example address with your receiver's address. To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. The config mount is optional; removing an unmounted container discards its settings and original-name backups.
 
 ## Dedicated LAN IP (optional)
 
@@ -40,7 +41,7 @@ Use [compose.macvlan.yaml](compose.macvlan.yaml) instead of the bridge Compose f
 
 Set the Compose interpolation variables: `OCD_LAN_IP` (required, unused IP outside the DHCP allocation range), `OCD_LAN_INTERFACE` (default eno1), `OCD_LAN_SUBNET` (default 192.168.1.0/24), and `OCD_LAN_GATEWAY` (default 192.168.1.1). Adapt network values to your environment and do not deploy both Compose files at once.
 
-Macvlan requires a supported Linux host and LAN interface. The container uses its own address and port 8080, so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
+Macvlan requires a supported Linux host and LAN interface. The container uses its own address and WEBUI_PORT (8080 by default; set WEBUI_PORT to another port if desired), so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
 
 ## WebUI
 
@@ -80,18 +81,20 @@ Environment values provide initial defaults. Settings persisted in /config take 
 | PUID | 1000 | UID used to run the application and own its config files |
 | PGID | 100 | GID used to run the application and own its config files |
 | UMASK | 002 | Octal file creation mask; auth.json is always 0600 |
-| ONKYOIP | empty | Receiver IP/hostname; configure in UI if not set |
-| ONKYOPORT | 60128 | eISCP TCP port |
+| ONKYO_IP | empty | Receiver IP/hostname; configure in UI if not set |
+| ONKYO_PORT | 60128 | Optional advanced eISCP TCP port; normally leave unchanged |
 | POLL_INTERVAL | 5 | Seconds between checks |
 | DISPLAY_MODE | LISTENING_MODE | LISTENING_MODE or CODEC |
 | RESTORE_ON_NO_AUDIO | True | Restore captured input name when no recognized audio is reported |
 | MENU_PROTECTION | True | Suppress writes during unrecognized front-panel displays |
 | NAME_LIMIT | 10 | Maximum visible ASCII name length |
-| WEB_PORT | 8080 | Internal HTTP port |
+| WEBUI_PORT | 8080 | WebUI listening port; match the container-side mapping in bridge mode |
 | REQUIRE_AUTH | True | Initial HTTP Basic authentication setting |
 | AUTH_USER | admin | Authentication user |
 | AUTH_PSWD | admin | Initial password; change immediately |
 | TZ | runtime default | Log timezone |
+
+Legacy ONKYOIP, ONKYOPORT, RECEIVER_IP and WEB_PORT variables remain supported when the corresponding new variable is absent. WEBUI_PORT is read at every startup; receiver settings stored in /config take precedence over environment defaults.
 
 The entrypoint starts as root only to prepare the /config directory and OCD-owned files, then drops to the configured non-root UID/GID. It does not recursively chown unrelated files. Default file permissions are 0664 for data files with UMASK=002; auth.json is always 0600. Do not expose the WebUI or receiver port to the public internet.
 
@@ -111,5 +114,6 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
+- 0.2.1 preview: canonical ONKYO_IP and WEBUI_PORT variables, optional advanced ONKYO_PORT, legacy variable compatibility, configurable WebUI port examples, and Unraid UID 99 / GID 100 defaults.
 - 0.2.0 preview: persistent WebUI authentication, default admin/admin, authentication editor, PUID/PGID/UMASK runtime support, optional dedicated-IP Compose example, updated Unraid template.
 - 0.1.0 preview: eISCP rename and readback, immediate five-second polling, no-audio restoration, listening mode/codec mapping, clipped-display guard, Dracula management UI, persistent optional configuration, Docker and Unraid packaging.

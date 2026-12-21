@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -42,7 +42,19 @@ DEFAULT_CODECS = {a: label for label, aliases in GROUPS.items() if label in ("At
 DEFAULT_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","Dolby Atmos/DDP":"Atmos","Dolby Atmos/MAT":"Atmos"})
 def env_bool(key, default):
     return os.getenv(key, str(default)).lower() in ("true","1","yes","on")
-DEFAULT_SETTINGS = {"host": os.getenv("ONKYOIP", os.getenv("RECEIVER_IP", "")), "port": int(os.getenv("ONKYOPORT","60128")), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": os.getenv("DISPLAY_MODE","LISTENING_MODE").upper(), "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
+def receiver_address():
+    return os.getenv("ONKYO_IP", os.getenv("ONKYOIP", os.getenv("RECEIVER_IP", "")))
+
+def receiver_port():
+    return int(os.getenv("ONKYO_PORT", os.getenv("ONKYOPORT", "60128")))
+
+def webui_port():
+    port = int(os.getenv("WEBUI_PORT", os.getenv("WEB_PORT", "8080")))
+    if not 1 <= port <= 65535:
+        raise ValueError("WEBUI_PORT must be between 1 and 65535")
+    return port
+
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": os.getenv("DISPLAY_MODE","LISTENING_MODE").upper(), "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -334,7 +346,7 @@ def handler(manager):
 def main():
     store=Store(CONFIG); manager=Manager(store)
     threading.Thread(target=manager.run,daemon=True).start()
-    port=int(os.getenv("WEB_PORT","8080"))
+    port=webui_port()
     manager.log(f"OCD {VERSION} WebUI listening on port {port}")
     ThreadingHTTPServer(("0.0.0.0",port),handler(manager)).serve_forever()
 
