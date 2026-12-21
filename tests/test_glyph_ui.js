@@ -1,14 +1,10 @@
-const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const source = fs.readFileSync("web/app.js", "utf8").split("function toast(")[0];
-const context = vm.createContext({assert, document:{querySelector(){}}, toast:()=>{}});
-vm.runInContext(source + `
-state={settings:{name_limit:10}};
-assert.equal(glyphLength("[DD] Atmos"),8);
-assert.equal(glyphLength(String.fromCharCode(18,19)+" Atmos"),8);
-const field={value:"Atmos",focus(){},setSelectionRange(){},closest(){return null}};
-insertGlyph(field);assert.equal(field.value,"[DD] Atmos");
-field.value="Dolby Surr";insertGlyph(field);assert.equal(field.value,"[DD] Surr");
-field.value="1234567890";insertGlyph(field);assert.equal(field.value,"1234567890");
-insertGlyph(field);assert.equal(field.value,"1234567890");
-`, context);
-console.log("PASS: Dolby glyph picker and character count");
+const fs=require("fs"),vm=require("vm"),assert=require("assert");
+const source=fs.readFileSync("web/app.js","utf8");
+assert(!source.includes("Insert Dolby logo"));
+assert(!source.includes("insertGlyph"));
+const context=vm.createContext({assert,document:{querySelector(){}}});
+vm.runInContext(source.split("function toast(")[0]+`
+assert.equal(displayText(String.fromCharCode(18,19)+" Atmos"),"DD Atmos");
+assert.equal(displayText("[DD] Atmos"),"[DD] Atmos");
+`,context);
+console.log("PASS: unsafe glyph insertion removed; legacy readback safely rendered");

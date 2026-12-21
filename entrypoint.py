@@ -4,7 +4,7 @@ import sys
 import stat
 from pathlib import Path
 
-FILES = ("config.json", "inputs.json", "mappings.json", "auth.json")
+FILES = ("config.json", "inputs.json", "mappings.json", "auth.json", "mappings-pre-0.2.3.json", "inputs-pre-0.2.3.json")
 
 def runtime_config(env):
     uid = int(env.get("PUID", "1000"))

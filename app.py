@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -37,9 +37,80 @@ GROUPS = {
 for family, short in (("Dolby Surround", "DS"), ("DTS Neural:X", "NX")):
     for word, suffix in (("Cinema", "Cin"), ("Music", "Mus"), ("Games", "Gam")):
         GROUPS[f"{short}+THX {suffix}"] = [f"{family} THX {word}", f"{family} + THX {word}"]
-DEFAULT_MODES = {a: label for label, aliases in GROUPS.items() for a in aliases}
-DEFAULT_CODECS = {a: label for label, aliases in GROUPS.items() if label in ("Atmos","TrueHD","Dolby D+","Dolby D","DTS:X","DTS-HD MA","DTS-HD HR","DTSExpress","DTS 96/24","DTS-ES Dis","DTS-ES Mtx","DTS","IMAX DTS:X","IMAX DTS","MCH PCM","PCM","DSD","AAC") for a in aliases}
-DEFAULT_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","Dolby Atmos/DDP":"Atmos","Dolby Atmos/MAT":"Atmos"})
+LEGACY_MODES = {a: label for label, aliases in GROUPS.items() for a in aliases}
+LEGACY_CODECS = {a: label for label, aliases in GROUPS.items() if label in ("Atmos","TrueHD","Dolby D+","Dolby D","DTS:X","DTS-HD MA","DTS-HD HR","DTSExpress","DTS 96/24","DTS-ES Dis","DTS-ES Mtx","DTS","IMAX DTS:X","IMAX DTS","MCH PCM","PCM","DSD","AAC") for a in aliases}
+LEGACY_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","Dolby Atmos/DDP":"Atmos","Dolby Atmos/MAT":"Atmos"})
+# (Canonical name, display label, legacy group)
+MODE_ROWS = [
+    ("Dolby Atmos","DD Atmos","Atmos"), ("Dolby Surround","DD Surr","Dolby Surr"),
+    ("Dolby Digital","DD","Dolby D"), ("Dolby Digital Plus","DD+","Dolby D+"),
+    ("Dolby TrueHD","DD TrueHD","TrueHD"),
+    ("DTS","DTS","DTS"), ("DTS:X","DTS:X","DTS:X"), ("DTS Neural:X","Neural:X","Neural:X"),
+    ("DTS 96/24","DTS 96/24","DTS 96/24"), ("DTS Express","DTS Exp","DTSExpress"),
+    ("DTS-HD Master Audio","DTS-HD MA","DTS-HD MA"), ("DTS-HD High Resolution","DTS-HD HR","DTS-HD HR"),
+    ("DTS-ES Discrete","DTS-ES Dis","DTS-ES Dis"), ("DTS-ES Matrix","DTS-ES Mtx","DTS-ES Mtx"),
+    ("IMAX DTS","IMAX DTS","IMAX DTS"), ("IMAX DTS:X","IMAX DTS:X","IMAX DTS:X"), ("IMAX Neural:X","IMAX NX","IMAX NX"),
+    ("Stereo","Stereo","Stereo"), ("All Channel Stereo","All Stereo","All Stereo"), ("Mono","Mono","Mono"),
+    ("Mono Music","Mono Music","Mono Music"), ("Direct","Direct","Direct"), ("Pure Audio","Pure Audio","Pure Audio"),
+    ("Multichannel","Multich","MCH PCM"), ("PCM","PCM","PCM"), ("DSD","DSD","DSD"),
+    ("THX Cinema","THX Cinema","THX Cinema"), ("THX Music","THX Music","THX Music"), ("THX Games","THX Games","THX Games"),
+    ("THX Select Cinema","THX SelCin","THX SelCin"), ("THX Select Music","THX SelMus","THX SelMus"), ("THX Select Games","THX SelGam","THX SelGam"),
+    ("Orchestra","Orchestra","Orchestra"), ("Unplugged","Unplugged","Unplugged"), ("Studio-Mix","Studio Mix","Studio Mix"),
+    ("TV Logic","TV Logic","TV Logic"), ("Theater-Dimensional","Theater-D","Theater-D"),
+    ("Game-Action","GameAction","GameAction"), ("Game-Rock","Game Rock","Game Rock"), ("Game-RPG","Game RPG","Game RPG"), ("Game-Sports","GameSports","GameSports")
+]
+CODEC_ROWS = [(name,label,old) for name,label,old in MODE_ROWS if any(a in LEGACY_CODECS for a in GROUPS[old])]
+CODEC_ROWS = [("Multichannel PCM","MCH PCM",old) if name=="Multichannel" else (name,label,old) for name,label,old in CODEC_ROWS]
+CODEC_ROWS.append(("AAC","AAC","AAC"))
+DEFAULT_MODES={name:label for name,label,_ in MODE_ROWS}
+DEFAULT_CODECS={name:label for name,label,_ in CODEC_ROWS}
+DEFAULT_MAPS={"listening_modes":DEFAULT_MODES,"audio_codecs":DEFAULT_CODECS}
+LEGACY_MAPS={"listening_modes":LEGACY_MODES,"audio_codecs":LEGACY_CODECS}
+ALIASES={}
+for kind,rows in (("listening_modes",MODE_ROWS),("audio_codecs",CODEC_ROWS)):
+    ALIASES[kind]={normalize(a):name for name,label,old in rows for a in [name,*GROUPS[old]]}
+ALIASES["audio_codecs"].update({normalize(a):"Dolby Atmos" for a in ("Dolby Atmos/TrueHD","Dolby Atmos/DD+","Dolby Atmos/DDP","Dolby Atmos/MAT")})
+ALIASES["listening_modes"].update({normalize("DSurr"):"Dolby Surround"})
+
+def canonical_name(value,kind):
+    key=normalize(value)
+    if key in ALIASES[kind]: return ALIASES[kind][key]
+    if kind=="listening_modes":
+        # Only documented speaker-layout suffixes, never arbitrary prefixes.
+        match=re.fullmatch(r"(?:Dolby\s+(?:Audio\s*-\s*)?)?(Atmos|DSurr?|Surr|Surround)\s+\d(?:\.\d){1,2}(?:/\d(?:\.\d){1,2})?(?:\s*\(Dolby Audio - Surr\))?",value.strip(),re.I)
+        if match: return "Dolby Atmos" if match.group(1).lower()=="atmos" else "Dolby Surround"
+    return None
+
+def safe_legacy_label(value,limit=10,convert_marker=True):
+    # v0.2.2 used both the actual pair and a textual marker for native glyphs.
+    if not isinstance(value,str): return value
+    value=value.replace("\x12\x13","DD")
+    if convert_marker: value=value.replace("[DD]","DD")
+    value="".join(c for c in value if 32<=ord(c)<=126).strip()
+    return value[:limit].rstrip() or None
+
+def migrate_maps(previous,limit):
+    result=copy.deepcopy(DEFAULT_MAPS)
+    for kind,defaults in DEFAULT_MAPS.items():
+        old=previous.get(kind,{})
+        custom={}
+        for name,label in old.items():
+            canonical=canonical_name(name,kind)
+            if canonical is None:
+                if name not in LEGACY_MAPS[kind]:
+                    safe=safe_legacy_label(label,limit)
+                    if safe: result[kind][name]=safe
+                continue
+            if LEGACY_MAPS[kind].get(name)==label: continue
+            safe=safe_legacy_label(label,limit)
+            if safe:
+                # A custom canonical spelling wins; otherwise retain first custom alias.
+                if canonical not in custom or name==canonical: custom[canonical]=safe
+        result[kind].update(custom)
+    return result
+
+def canonical_mapping_key(name,kind,mappings):
+    return canonical_name(name,kind) or next((key for key in mappings if normalize(key)==normalize(name)),name)
 def env_bool(key, default):
     return os.getenv(key, str(default)).lower() in ("true","1","yes","on")
 def receiver_address():
@@ -79,9 +150,32 @@ class Store:
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
-        self.mappings = self.load("mappings.json", {"listening_modes": DEFAULT_MODES, "audio_codecs": DEFAULT_CODECS})
+        self.mappings = self.load("mappings.json", DEFAULT_MAPS)
+        legacy_schema=self.settings.get("mapping_schema")!=2
+        legacy_glyph_used=any(isinstance(v,str) and ("\x12" in v or "\x13" in v or "[DD]" in v) for table in self.mappings.values() for v in table.values())
+        if legacy_schema:
+            if (directory/"mappings.json").exists():
+                if not (directory/"mappings-pre-0.2.3.json").exists(): self.save("mappings-pre-0.2.3.json",self.mappings)
+                self.mappings=migrate_maps(self.mappings,self.settings.get("name_limit",10))
+            self.settings["mapping_schema"]=2
+        # Repair persisted glyph labels without ever writing native bytes.
+        pending=set(self.settings.get("glyph_repair_pending",[]))
+        old_inputs=copy.deepcopy(self.inputs)
+        for id,item in self.inputs.items():
+            for key in ("original_name","current_name","last_applied_name"):
+                value=item.get(key)
+                if isinstance(value,str) and ("\x12" in value or "\x13" in value or (legacy_schema and "[DD]" in value)):
+                    pending.add(id); item[key]=safe_legacy_label(value,convert_marker=legacy_schema)
+        if old_inputs!=self.inputs and not (directory/"inputs-pre-0.2.3.json").exists():
+            self.save("inputs-pre-0.2.3.json",old_inputs)
+        if legacy_schema and (legacy_glyph_used or pending): pending.update(SELECTORS)
+        self.settings["glyph_repair_pending"]=sorted(pending)
+        for table in self.mappings.values():
+            for name,label in list(table.items()):
+                if isinstance(label,str) and ("\x12" in label or "\x13" in label):
+                    table[name]=safe_legacy_label(label) or "DD"
         for k, v in DEFAULT_SETTINGS.items(): self.settings.setdefault(k,v)
-        for name, data in (("config.json",self.settings),("inputs.json",self.inputs),("mappings.json",self.mappings)): self.save(name,data)
+        for name, data in (("inputs.json",self.inputs),("mappings.json",self.mappings),("config.json",self.settings)): self.save(name,data)
     def load(self, name, default):
         p = self.directory/name
         return json.loads(p.read_text()) if p.exists() else copy.deepcopy(default)
@@ -102,18 +196,9 @@ class Store:
     def snapshot(self):
         with self.lock: return copy.deepcopy({"settings":self.settings,"inputs":self.inputs,"mappings":self.mappings})
 
-DOLBY_GLYPH = "\x12\x13"
-DOLBY_TOKEN = "[DD]"
-
-def glyph_text(value):
-    return value.replace(DOLBY_GLYPH,DOLBY_TOKEN)
-
 def valid_label(value, limit=10):
-    if not isinstance(value,str):
-        raise ValueError("Display name must be text")
-    value=value.replace(DOLBY_TOKEN,DOLBY_GLYPH)
-    if not value.strip() or len(value)>limit or any(ord(c)<32 or ord(c)>126 for c in value.replace(DOLBY_GLYPH,"")):
-        raise ValueError(f"Names must contain 1–{limit} display characters: printable ASCII or the [DD] Dolby glyph pair")
+    if not isinstance(value,str) or not value.strip() or len(value)>limit or any(ord(c)<32 or ord(c)>126 for c in value):
+        raise ValueError(f"Names must contain 1–{limit} printable ASCII characters")
     return value.rstrip()
 
 def normal_display(display, name, width=14):
@@ -126,25 +211,16 @@ def normal_display(display, name, width=14):
             if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d)?",display[split:]) and display[:split]==name[:split].ljust(split): return True
     return False
 
-def mapped(value, mappings):
-    normalized=normalize(value)
-    if not normalized: return None
-    index={normalize(key):label for key,label in mappings.items()}
-    if normalized in index: return index[normalized]
-    # Layout variants and combined mode strings.
-    for key in ("dolbyatmos","atmos","dolbyaudiosurr","dsur"):
-        if normalized.startswith(key) and key in index: return index[key]
-    # Longest codec alias first, so DTS-HD is not collapsed to DTS.
-    for key in sorted(index,key=len,reverse=True):
-        if len(key)>=3 and normalized.startswith(key): return index[key]
-    return None
+def mapped(value,mappings,kind="listening_modes"):
+    canonical=canonical_name(value,kind)
+    if canonical is not None: return mappings.get(canonical)
+    return next((label for key,label in mappings.items() if normalize(key)==normalize(value)),None) if normalize(value) else None
 
 def desired_label(audio, mappings, priority):
     fields=audio.removeprefix("IFA").split(",")
     if len(fields)<2 or normalize(fields[1]) in ("","na","none","unknown"): return None
-    mode=fields[4] if len(fields)>4 else ""
-    a=mapped(fields[1],mappings["audio_codecs"]); b=mapped(mode,mappings["listening_modes"])
-    return (a or b) if priority=="CODEC" else (b or a)
+    if priority=="CODEC": return mapped(fields[1],mappings["audio_codecs"],"audio_codecs")
+    return mapped(fields[4] if len(fields)>4 else "",mappings["listening_modes"],"listening_modes")
 
 def read_exact(sock,size,deadline):
     data=bytearray()
@@ -175,6 +251,7 @@ class Receiver:
         return self.send("sNMCQSTNSL"+selector,prefix)[len(prefix):]
     def display(self): return bytes.fromhex(self.send("FLDQSTN")[3:]).decode("utf-8","replace").strip()
     def rename(self,id,target,field):
+        target=valid_label(target)
         if len(field)<len(target): raise ValueError("Unsupported input name field")
         self.send("sNMCSL"+SELECTORS[id][0]+"NM"+target.ljust(len(field)),write=True)
         if self.name(id).strip()!=target: raise RuntimeError("Name write could not be verified")
@@ -182,7 +259,7 @@ class Receiver:
 class Manager:
     def __init__(self,store):
         self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver"}; self.actions=queue.Queue(maxsize=25)
-        self.last_status=None; self.identity=None; self.loglock=threading.Lock()
+        self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
     def log(self,text):
         print(text,flush=True)
         with self.loglock: self.logbuf.append({"time":time.strftime("%Y-%m-%d %H:%M:%S"),"message":text})
@@ -191,7 +268,7 @@ class Manager:
         if text!=self.last_status: self.log(text); self.last_status=text
     def discover(self,r,host):
         try:
-            raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(glyph_text(raw[raw.index("<"):]))
+            raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(raw[raw.index("<"):].replace("\x12\x13","DD"))
             model=root.find(".//model")
             if model is not None and model.text: self.status["model"]=model.text
             with self.store.lock:
@@ -199,7 +276,7 @@ class Manager:
                 for el in root.findall(".//selector"):
                     id=el.get("id","").upper(); name=el.get("name")
                     if id in self.store.inputs and name and self.store.inputs[id]["original_name"] is None:
-                        self.store.inputs[id]["original_name"]=name.replace(DOLBY_TOKEN,DOLBY_GLYPH).strip(); changed=True
+                        self.store.inputs[id]["original_name"]=safe_legacy_label(name,convert_marker=False); changed=True
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
@@ -208,7 +285,7 @@ class Manager:
         with self.store.lock:
             item=self.store.inputs[id]
             if item["original_name"] is None or item["current_name"]!=current:
-                if item["original_name"] is None: item["original_name"]=current
+                if item["original_name"] is None: item["original_name"]=safe_legacy_label(current,convert_marker=False)
                 item["current_name"]=current; self.store.save("inputs.json",self.store.inputs)
         if current==target: return True
         if settings["menu_protection"]:
@@ -218,7 +295,26 @@ class Manager:
         r.rename(id,target,field)
         with self.store.lock:
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
-        self.log(f"Input {id}: {glyph_text(current)!r} -> {glyph_text(target)!r} (verified)"); return True
+        self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
+    def repair_glyph_names(self,r,settings,active):
+        # Check the active input once per process and any known affected inputs.
+        # Only rewrite a name actually containing the old control bytes; respect setup menus.
+        pending=set(settings.get("glyph_repair_pending",[]))
+        for id in sorted(pending | ({active} if active not in self.glyph_checked else set()),key=lambda id:id!=active):
+            if id not in SELECTORS: continue
+            try:
+                current=r.name(id).strip()
+                if "\x12" in current or "\x13" in current:
+                    target=safe_legacy_label(current) or SELECTORS[id][1][:10]
+                    if not self.update_name(r,id,target,settings,active): continue
+                    self.log(f"Recovered unsafe legacy input name on {id}")
+                self.glyph_checked.add(id)
+                if id in pending:
+                    with self.store.lock:
+                        self.store.settings["glyph_repair_pending"]=[x for x in self.store.settings.get("glyph_repair_pending",[]) if x!=id]
+                        self.store.save("config.json",self.store.settings)
+            except Exception as e: self.note("Legacy name recovery pending: "+str(e))
+
     def poll(self):
         cfg=self.store.snapshot(); settings=cfg["settings"]
         if not settings["host"]: self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
@@ -227,7 +323,8 @@ class Manager:
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try: self.status["display"]=r.display()
         except Exception: self.status["display"]=""
-        if self.identity!=settings["host"]: self.identity=settings["host"]; self.discover(r,settings["host"])
+        if self.identity!=settings["host"]: self.identity=settings["host"]; self.glyph_checked.clear(); self.discover(r,settings["host"])
+        if active in SELECTORS: self.repair_glyph_names(r,settings,active)
         while not self.actions.empty():
             action=self.actions.get_nowait()
             try:
@@ -317,6 +414,7 @@ def handler(manager):
                     elif path=="/api/mappings":
                         kind=data["kind"]; name=data["name"]
                         if kind not in store.mappings or not isinstance(name,str) or not name.strip() or len(name)>128:raise ValueError("Invalid mapping")
+                        name=canonical_mapping_key(name,kind,store.mappings[kind])
                         if data.get("delete"):store.mappings[kind].pop(name,None)
                         else:store.mappings[kind][name]=valid_label(data["label"],store.settings["name_limit"])
                         store.save("mappings.json",store.mappings)
@@ -327,16 +425,18 @@ def handler(manager):
                         settings=validate_settings(data["settings"],store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")
                         inputs=copy.deepcopy(store.inputs); mappings={}
+                        legacy_import=data["settings"].get("mapping_schema")!=2
+                        source_maps=migrate_maps(data["mappings"],settings["name_limit"]) if legacy_import else data["mappings"]
                         for id,item in data["inputs"].items():
                             if id not in inputs or type(item["enabled"])!=bool:raise ValueError("Invalid input")
                             inputs[id]["enabled"]=item["enabled"]
                             name=item.get("original_name")
-                            inputs[id]["original_name"]=valid_label(name,settings["name_limit"]) if name is not None else None
+                            inputs[id]["original_name"]=valid_label(safe_legacy_label(name,settings["name_limit"]) if legacy_import else name,settings["name_limit"]) if name is not None else None
                         for kind in ("listening_modes","audio_codecs"):
                             mappings[kind]={}
-                            for key,value in data["mappings"][kind].items():
+                            for key,value in source_maps[kind].items():
                                 if not isinstance(key,str) or not key.strip() or len(key)>128:raise ValueError("Invalid mapping key")
-                                mappings[kind][key]=valid_label(value,settings["name_limit"])
+                                mappings[kind][canonical_mapping_key(key,kind,mappings[kind])]=valid_label(value,settings["name_limit"])
                         store.settings=settings;store.inputs=inputs;store.mappings=mappings
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
                         manager.identity=None
