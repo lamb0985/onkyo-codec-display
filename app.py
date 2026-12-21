@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -42,30 +42,62 @@ LEGACY_CODECS = {a: label for label, aliases in GROUPS.items() if label in ("Atm
 LEGACY_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","Dolby Atmos/DDP":"Atmos","Dolby Atmos/MAT":"Atmos"})
 # (Canonical name, display label, legacy group)
 MODE_ROWS = [
-    ("Dolby Atmos","DD Atmos","Atmos"), ("Dolby Surround","DD Surr","Dolby Surr"),
+    ("Dolby Atmos","DD Atmos","Atmos"), ("Dolby Surround","Surround","Dolby Surr"),
     ("Dolby Digital","DD","Dolby D"), ("Dolby Digital Plus","DD+","Dolby D+"),
-    ("Dolby TrueHD","DD TrueHD","TrueHD"),
+    ("Dolby TrueHD","TrueHD","TrueHD"),
     ("DTS","DTS","DTS"), ("DTS:X","DTS:X","DTS:X"), ("DTS Neural:X","Neural:X","Neural:X"),
     ("DTS 96/24","DTS 96/24","DTS 96/24"), ("DTS Express","DTS Exp","DTSExpress"),
     ("DTS-HD Master Audio","DTS-HD MA","DTS-HD MA"), ("DTS-HD High Resolution","DTS-HD HR","DTS-HD HR"),
     ("DTS-ES Discrete","DTS-ES Dis","DTS-ES Dis"), ("DTS-ES Matrix","DTS-ES Mtx","DTS-ES Mtx"),
     ("IMAX DTS","IMAX DTS","IMAX DTS"), ("IMAX DTS:X","IMAX DTS:X","IMAX DTS:X"), ("IMAX Neural:X","IMAX NX","IMAX NX"),
     ("Stereo","Stereo","Stereo"), ("All Channel Stereo","All Stereo","All Stereo"), ("Mono","Mono","Mono"),
-    ("Mono Music","Mono Music","Mono Music"), ("Direct","Direct","Direct"), ("Pure Audio","Pure Audio","Pure Audio"),
+    ("Mono Music","Mono Music","Mono Music"), ("Direct","Direct","Direct"),
     ("Multichannel","Multich","MCH PCM"), ("PCM","PCM","PCM"), ("DSD","DSD","DSD"),
     ("THX Cinema","THX Cinema","THX Cinema"), ("THX Music","THX Music","THX Music"), ("THX Games","THX Games","THX Games"),
     ("THX Select Cinema","THX SelCin","THX SelCin"), ("THX Select Music","THX SelMus","THX SelMus"), ("THX Select Games","THX SelGam","THX SelGam"),
-    ("Orchestra","Orchestra","Orchestra"), ("Unplugged","Unplugged","Unplugged"), ("Studio-Mix","Studio Mix","Studio Mix"),
-    ("TV Logic","TV Logic","TV Logic"), ("Theater-Dimensional","Theater-D","Theater-D"),
-    ("Game-Action","GameAction","GameAction"), ("Game-Rock","Game Rock","Game Rock"), ("Game-RPG","Game RPG","Game RPG"), ("Game-Sports","GameSports","GameSports")
+    ("Orchestra","Orchestra","Orchestra"), ("Unplugged","Unplugged","Unplugged"), ("Studio-Mix","Studio-Mix","Studio Mix"),
+    ("TV Logic","TV Logic","TV Logic"), ("Theater-Dimensional","T-D","Theater-D"),
+    ("Game-Action","G-Action","GameAction"), ("Game-Rock","G-Rock","Game Rock"), ("Game-RPG","G-RPG","Game RPG"), ("Game-Sports","G-Sports","GameSports")
 ]
 CODEC_ROWS = [(name,label,old) for name,label,old in MODE_ROWS if any(a in LEGACY_CODECS for a in GROUPS[old])]
 CODEC_ROWS = [("Multichannel PCM","MCH PCM",old) if name=="Multichannel" else (name,label,old) for name,label,old in CODEC_ROWS]
+CODEC_ROWS = [(name,"DD TrueHD" if name=="Dolby TrueHD" else label,old) for name,label,old in CODEC_ROWS]
 CODEC_ROWS.append(("AAC","AAC","AAC"))
 DEFAULT_MODES={name:label for name,label,_ in MODE_ROWS}
 DEFAULT_CODECS={name:label for name,label,_ in CODEC_ROWS}
 DEFAULT_MAPS={"listening_modes":DEFAULT_MODES,"audio_codecs":DEFAULT_CODECS}
 LEGACY_MAPS={"listening_modes":LEGACY_MODES,"audio_codecs":LEGACY_CODECS}
+PREVIOUS_DEFAULT_MAPS = {'listening_modes': {'Dolby Atmos': 'DD Atmos', 'Dolby Surround': 'DD Surr', 'Dolby Digital': 'DD', 'Dolby Digital Plus': 'DD+', 'Dolby TrueHD': 'DD TrueHD', 'DTS': 'DTS', 'DTS:X': 'DTS:X', 'DTS Neural:X': 'Neural:X', 'DTS 96/24': 'DTS 96/24', 'DTS Express': 'DTS Exp', 'DTS-HD Master Audio': 'DTS-HD MA', 'DTS-HD High Resolution': 'DTS-HD HR', 'DTS-ES Discrete': 'DTS-ES Dis', 'DTS-ES Matrix': 'DTS-ES Mtx', 'IMAX DTS': 'IMAX DTS', 'IMAX DTS:X': 'IMAX DTS:X', 'IMAX Neural:X': 'IMAX NX', 'Stereo': 'Stereo', 'All Channel Stereo': 'All Stereo', 'Mono': 'Mono', 'Mono Music': 'Mono Music', 'Direct': 'Direct', 'Pure Audio': 'Pure Audio', 'Multichannel': 'Multich', 'PCM': 'PCM', 'DSD': 'DSD', 'THX Cinema': 'THX Cinema', 'THX Music': 'THX Music', 'THX Games': 'THX Games', 'THX Select Cinema': 'THX SelCin', 'THX Select Music': 'THX SelMus', 'THX Select Games': 'THX SelGam', 'Orchestra': 'Orchestra', 'Unplugged': 'Unplugged', 'Studio-Mix': 'Studio Mix', 'TV Logic': 'TV Logic', 'Theater-Dimensional': 'Theater-D', 'Game-Action': 'GameAction', 'Game-Rock': 'Game Rock', 'Game-RPG': 'Game RPG', 'Game-Sports': 'GameSports'}, 'audio_codecs': {'Dolby Atmos': 'DD Atmos', 'Dolby Digital': 'DD', 'Dolby Digital Plus': 'DD+', 'Dolby TrueHD': 'DD TrueHD', 'DTS': 'DTS', 'DTS:X': 'DTS:X', 'DTS 96/24': 'DTS 96/24', 'DTS Express': 'DTS Exp', 'DTS-HD Master Audio': 'DTS-HD MA', 'DTS-HD High Resolution': 'DTS-HD HR', 'DTS-ES Discrete': 'DTS-ES Dis', 'DTS-ES Matrix': 'DTS-ES Mtx', 'IMAX DTS': 'IMAX DTS', 'IMAX DTS:X': 'IMAX DTS:X', 'Multichannel PCM': 'MCH PCM', 'PCM': 'PCM', 'DSD': 'DSD', 'AAC': 'AAC'}}
+# TX-RZ50 Listening Modes and Descriptions, and manual pp. 188–190.
+FACTORY_NAMES = {
+    "listening_modes": {**{name:name for name in DEFAULT_MODES},
+        "Dolby Atmos":"Atmos", "Dolby Surround":"DSur", "Dolby Digital":"DD",
+        "Dolby Digital Plus":"DD+", "Dolby TrueHD":"DTHD",
+        "DTS-HD Master Audio":"DTS-HD MSTR", "DTS-HD High Resolution":"DTS-HD HR",
+        "DTS-ES Discrete":"ES Discrete", "DTS-ES Matrix":"ES Matrix",
+        "All Channel Stereo":"AllCh Stereo", "Multichannel":"Multich",
+        "PCM":"PCM (Multich PCM)", "Theater-Dimensional":"T-D",
+        "THX Select Cinema":"THX Sel Cin", "THX Select Music":"THX Sel Mus",
+        "THX Select Games":"THX Sel Gam"},
+    "audio_codecs": {**{name:name for name in DEFAULT_CODECS},
+        "Dolby Atmos":"ATMOS", "Dolby Digital":"DD", "Dolby Digital Plus":"DD+",
+        "Dolby TrueHD":"DTHD", "DTS-HD Master Audio":"DTS-HD MSTR",
+        "DTS-HD High Resolution":"DTS-HD HR", "Multichannel PCM":"Multich PCM",
+        "AAC":"AAC"}
+}
+def pure_audio(value):
+    return normalize(value)=="pureaudio"
+
+def upgrade_defaults(mappings):
+    # Preserve user changes and deletions; replace only values matching the old defaults.
+    for kind, table in mappings.items():
+        for name, label in list(table.items()):
+            if kind=="listening_modes" and pure_audio(name):
+                del table[name]
+            elif name in DEFAULT_MAPS[kind] and (label==PREVIOUS_DEFAULT_MAPS[kind].get(name) or (kind=="listening_modes" and name=="Game-RPG" and label=="G- RPG")):
+                table[name]=DEFAULT_MAPS[kind][name]
+    return mappings
+
 ALIASES={}
 for kind,rows in (("listening_modes",MODE_ROWS),("audio_codecs",CODEC_ROWS)):
     ALIASES[kind]={normalize(a):name for name,label,old in rows for a in [name,*GROUPS[old]]}
@@ -96,6 +128,7 @@ def migrate_maps(previous,limit):
         custom={}
         for name,label in old.items():
             canonical=canonical_name(name,kind)
+            if kind=="listening_modes" and pure_audio(name): continue
             if canonical is None:
                 if name not in LEGACY_MAPS[kind]:
                     safe=safe_legacy_label(label,limit)
@@ -125,7 +158,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": os.getenv("DISPLAY_MODE","LISTENING_MODE").upper(), "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "add_padding": True}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -158,6 +191,11 @@ class Store:
                 if not (directory/"mappings-pre-0.2.3.json").exists(): self.save("mappings-pre-0.2.3.json",self.mappings)
                 self.mappings=migrate_maps(self.mappings,self.settings.get("name_limit",10))
             self.settings["mapping_schema"]=2
+        if self.settings.get("defaults_revision")!=1:
+            if (directory/"mappings.json").exists() and not (directory/"mappings-pre-0.2.4.json").exists():
+                self.save("mappings-pre-0.2.4.json",self.mappings)
+            self.mappings=upgrade_defaults(self.mappings)
+            self.settings["defaults_revision"]=1
         # Repair persisted glyph labels without ever writing native bytes.
         pending=set(self.settings.get("glyph_repair_pending",[]))
         old_inputs=copy.deepcopy(self.inputs)
@@ -197,7 +235,7 @@ class Store:
         with self.lock: return copy.deepcopy({"settings":self.settings,"inputs":self.inputs,"mappings":self.mappings})
 
 def valid_label(value, limit=10):
-    if not isinstance(value,str) or not value.strip() or len(value)>limit or any(ord(c)<32 or ord(c)>126 for c in value):
+    if not isinstance(value,str) or not value.strip() or len(value.rstrip())>limit or any(ord(c)<32 or ord(c)>126 for c in value):
         raise ValueError(f"Names must contain 1–{limit} printable ASCII characters")
     return value.rstrip()
 
@@ -218,6 +256,7 @@ def mapped(value,mappings,kind="listening_modes"):
 
 def desired_label(audio, mappings, priority):
     fields=audio.removeprefix("IFA").split(",")
+    if len(fields)>4 and pure_audio(fields[4]): return None
     if len(fields)<2 or normalize(fields[1]) in ("","na","none","unknown"): return None
     if priority=="CODEC": return mapped(fields[1],mappings["audio_codecs"],"audio_codecs")
     return mapped(fields[4] if len(fields)>4 else "",mappings["listening_modes"],"listening_modes")
@@ -250,10 +289,10 @@ class Receiver:
         selector=SELECTORS[id][0]; prefix="sNMCSL"+selector+"NM"
         return self.send("sNMCQSTNSL"+selector,prefix)[len(prefix):]
     def display(self): return bytes.fromhex(self.send("FLDQSTN")[3:]).decode("utf-8","replace").strip()
-    def rename(self,id,target,field):
+    def rename(self,id,target,field,pad=True):
         target=valid_label(target)
         if len(field)<len(target): raise ValueError("Unsupported input name field")
-        self.send("sNMCSL"+SELECTORS[id][0]+"NM"+target.ljust(len(field)),write=True)
+        self.send("sNMCSL"+SELECTORS[id][0]+"NM"+(target.ljust(len(field)) if pad else target),write=True)
         if self.name(id).strip()!=target: raise RuntimeError("Name write could not be verified")
 
 class Manager:
@@ -280,7 +319,7 @@ class Manager:
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
-    def update_name(self,r,id,target,settings,active):
+    def update_name(self,r,id,target,settings,active,pad=True):
         field=r.name(id); current=field.strip()
         with self.store.lock:
             item=self.store.inputs[id]
@@ -292,7 +331,8 @@ class Manager:
             active_name=current if active==id else r.name(active).strip() if active in SELECTORS else ""
             if not normal_display(r.display(),active_name,settings["display_width"]): self.note("Display busy; rename suspended"); return
         if r.send("SLIQSTN")[3:].upper()!=active: return
-        r.rename(id,target,field)
+        if pad: r.rename(id,target,field)
+        else: r.rename(id,target,field,pad=False)
         with self.store.lock:
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
         self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
@@ -324,14 +364,22 @@ class Manager:
         try: self.status["display"]=r.display()
         except Exception: self.status["display"]=""
         if self.identity!=settings["host"]: self.identity=settings["host"]; self.glyph_checked.clear(); self.discover(r,settings["host"])
+        if len(fields)>4 and pure_audio(fields[4]):
+            self.note("Pure Audio; display renaming suspended"); return
         if active in SELECTORS: self.repair_glyph_names(r,settings,active)
         while not self.actions.empty():
             action=self.actions.get_nowait()
             try:
-                for id in (list(SELECTORS) if action["id"]=="all" else [action["id"]]):
+                if action.get("active_test") and action["id"]!=active:
+                    self.log("Test cancelled: active input changed"); continue
+                for id in (list(SELECTORS) if action["id"]=="all" else [active if action["id"]=="active" else action["id"]]):
                     item=self.store.snapshot()["inputs"][id]
                     target=action.get("name") if action["action"]=="test" else item["original_name"]
-                    if target: self.update_name(r,id,valid_label(target,settings["name_limit"]),settings,active)
+                    if target:
+                        label=valid_label(target,settings["name_limit"])
+                        if action["action"]=="test" and not action.get("add_padding",settings["add_padding"]):
+                            self.update_name(r,id,label,settings,active,pad=False)
+                        else: self.update_name(r,id,label,settings,active)
             except Exception as e: self.log("Action failed: "+str(e))
         if active not in SELECTORS or active not in cfg["inputs"]: self.note("Unsupported active input"); return
         cfg=self.store.snapshot(); settings=cfg["settings"]; item=cfg["inputs"][active]
@@ -340,7 +388,12 @@ class Manager:
         if target is None:
             target=item["original_name"] if settings["restore_no_audio"] else None
         if not target: self.note("No recognized audio; waiting"); return
-        if self.update_name(r,active,valid_label(target,settings["name_limit"]),settings,active): self.note("Monitoring")
+        label=valid_label(target,settings["name_limit"])
+        if settings["add_padding"] or target==item["original_name"]:
+            updated=self.update_name(r,active,label,settings,active)
+        else:
+            updated=self.update_name(r,active,label,settings,active,pad=False)
+        if updated: self.note("Monitoring")
     def run(self):
         while True:
             start=time.monotonic()
@@ -351,7 +404,7 @@ class Manager:
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
         with self.store.lock: auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
-        return {"version":VERSION,**self.store.snapshot(),"status":copy.deepcopy(self.status),"logs":logs,"auth":auth}
+        return {"version":VERSION,**self.store.snapshot(),"status":copy.deepcopy(self.status),"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -361,7 +414,7 @@ def validate_settings(data,existing):
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
-    for key in ("restore_no_audio","menu_protection","paused"):
+    for key in ("restore_no_audio","menu_protection","paused","add_padding"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
@@ -414,10 +467,25 @@ def handler(manager):
                     elif path=="/api/mappings":
                         kind=data["kind"]; name=data["name"]
                         if kind not in store.mappings or not isinstance(name,str) or not name.strip() or len(name)>128:raise ValueError("Invalid mapping")
+                        if kind=="listening_modes" and pure_audio(name): raise ValueError("Pure Audio turns off the display")
                         name=canonical_mapping_key(name,kind,store.mappings[kind])
                         if data.get("delete"):store.mappings[kind].pop(name,None)
                         else:store.mappings[kind][name]=valid_label(data["label"],store.settings["name_limit"])
                         store.save("mappings.json",store.mappings)
+                    elif path=="/api/mappings-bulk":
+                        if type(data.get("add_padding")) is not bool: raise ValueError("Invalid padding option")
+                        updated=copy.deepcopy(store.mappings)
+                        changes_by_kind=data.get("changes",{})
+                        if not isinstance(changes_by_kind,dict): raise ValueError("Invalid mapping changes")
+                        for kind,changes in changes_by_kind.items():
+                            if kind not in updated or not isinstance(changes,dict): raise ValueError("Invalid mapping group")
+                            for name,label in changes.items():
+                                if name not in updated[kind]: raise ValueError("Mapping no longer exists: "+name)
+                                if kind=="listening_modes" and pure_audio(name): raise ValueError("Pure Audio turns off the display")
+                                updated[kind][name]=valid_label(label,store.settings["name_limit"])
+                        settings={**store.settings,"add_padding":data["add_padding"]}
+                        store.save("mappings.json",updated);store.mappings=updated
+                        store.save("config.json",settings);store.settings=settings
                     elif path=="/api/default-mappings":
                         store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
                         store.save("mappings.json",store.mappings)
@@ -436,14 +504,24 @@ def handler(manager):
                             mappings[kind]={}
                             for key,value in source_maps[kind].items():
                                 if not isinstance(key,str) or not key.strip() or len(key)>128:raise ValueError("Invalid mapping key")
+                                if kind=="listening_modes" and pure_audio(key): continue
                                 mappings[kind][canonical_mapping_key(key,kind,mappings[kind])]=valid_label(value,settings["name_limit"])
                         store.settings=settings;store.inputs=inputs;store.mappings=mappings
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
                         manager.identity=None
                     elif path=="/api/action":
+                        data.pop("active_test",None)
                         id=data["id"]; action=data["action"]
-                        if action not in ("restore","test") or (id!="all" and id not in SELECTORS) or (id=="all" and action!="restore"):raise ValueError("Invalid action")
-                        if action=="test":data["name"]=valid_label(data["name"],store.settings["name_limit"])
+                        if action not in ("restore","test") or (id not in ("all","active") and id not in SELECTORS) or (id=="all" and action!="restore") or (id=="active" and action!="test"):raise ValueError("Invalid action")
+                        if action=="test":
+                            data["name"]=valid_label(data["name"],store.settings["name_limit"])
+                            if "add_padding" in data and type(data["add_padding"]) is not bool: raise ValueError("Invalid padding option")
+                            if id=="active":
+                                if not manager.status["connected"] or manager.status["active"] not in SELECTORS: raise ValueError("No supported active input")
+                                if pure_audio(manager.status["listening_mode"]): raise ValueError("Pure Audio turns off the display")
+                                data["id"]=manager.status["active"]
+                                data["active_test"]=True
+                        if manager.actions.full(): raise ValueError("Action queue is full")
                         store.settings["paused"]=True;store.save("config.json",store.settings)
                         manager.actions.put_nowait(data)
                     else:return self.respond(404,{"error":"Not found"})
@@ -460,3 +538,4 @@ def main():
     ThreadingHTTPServer(("0.0.0.0",port),handler(manager)).serve_forever()
 
 if __name__=="__main__": main()
+

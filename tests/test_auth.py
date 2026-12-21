@@ -60,10 +60,24 @@ class AuthTest(unittest.TestCase):
                     self.assertEqual(call("/api/state","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(call("/api/export","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(Store(Path(temp)).mappings["listening_modes"]["Dolby Atmos"],glyph)
-                    self.assertEqual(len(call("/api/state","admin:admin")["mappings"]["listening_modes"]),41)
+                    self.assertEqual(len(call("/api/state","admin:admin")["mappings"]["listening_modes"]),40)
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         call("/api/mappings","admin:admin",{"kind":"listening_modes","name":"Dolby Atmos","label":"\x12\x13 Atmos"})
                     self.assertEqual(error.exception.code,400)
+                    self.assertTrue(call("/api/mappings-bulk","admin:admin",{"changes":{"listening_modes":{"Stereo":"Stereo   "},"audio_codecs":{"PCM":"PCM test"}},"add_padding":False})["ok"])
+                    self.assertEqual(Store(Path(temp)).mappings["audio_codecs"]["PCM"],"PCM test")
+                    self.assertFalse(Store(Path(temp)).settings["add_padding"])
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        call("/api/mappings-bulk","admin:admin",{"changes":{"listening_modes":{"Stereo":"New"},"audio_codecs":{"PCM":"12345678901"}},"add_padding":True})
+                    self.assertEqual(error.exception.code,400)
+                    self.assertEqual(store.mappings["listening_modes"]["Stereo"],"Stereo")
+                    self.assertFalse(store.settings["add_padding"])
+                    manager.status.update(connected=True,active="10",listening_mode="Stereo")
+                    self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"Test","add_padding":False})["ok"])
+                    queued=manager.actions.get_nowait()
+                    self.assertEqual(queued["id"],"10")
+                    self.assertEqual(queued["name"],"Test")
+                    self.assertTrue(store.settings["paused"])
                     self.assertTrue(call("/api/auth","admin:admin",{"AUTH_USER":"newuser","AUTH_PSWD":"newpassword"})["ok"])
                     with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
                     self.assertEqual(error.exception.code,401)
@@ -77,3 +91,4 @@ class AuthTest(unittest.TestCase):
                     server.shutdown();server.server_close();thread.join()
 
 if __name__=="__main__":unittest.main()
+

@@ -12,7 +12,6 @@ services:
       ONKYO_IP: "192.168.1.100"
       WEBUI_PORT: "8080"
       POLL_INTERVAL: "5"
-      DISPLAY_MODE: "LISTENING_MODE"
       RESTORE_ON_NO_AUDIO: "True"
       MENU_PROTECTION: "True"
       NAME_LIMIT: "10"
@@ -22,3 +21,4 @@ services:
       TZ: "America/New_York"
     volumes:
       - ./config:/config
+

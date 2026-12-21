@@ -10,7 +10,6 @@ services:
       ONKYO_IP: "192.168.1.95"
       WEBUI_PORT: "8080"
       POLL_INTERVAL: "5"
-      DISPLAY_MODE: "LISTENING_MODE"
       RESTORE_ON_NO_AUDIO: "True"
       MENU_PROTECTION: "True"
       NAME_LIMIT: "10"
@@ -33,3 +32,4 @@ networks:
       config:
         - subnet: 192.168.1.0/24
           gateway: 192.168.1.1
+
