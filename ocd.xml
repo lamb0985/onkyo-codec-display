@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/lamb0985/onkyo-codec-display/issues</Support>
   <Project>https://github.com/lamb0985/onkyo-codec-display</Project>
-  <Overview>Onkyo Display Manager automatically updates input names to show the active audio format or listening mode.</Overview>
+  <Overview>Onkyo Codec Display automatically updates input names to show the active audio format or listening mode.</Overview>
   <Category>Tools: MediaApp:Other</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Config Name="WebUI" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false">Host WebUI port (container port 8080)</Config>

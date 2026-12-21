@@ -1,4 +1,4 @@
-![OCD — Onkyo Display Manager](web/banner.png)
+![OCD — Onkyo Codec Display](web/banner.png)
 
 # OCD · Onkyo Codec Display
 
