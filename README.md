@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.4.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.5.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -49,10 +49,10 @@ Macvlan requires a supported Linux host and LAN interface. The container uses it
 - Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Use printable ASCII only; Dolby labels use DD, e.g. DD Atmos.
 - Settings: receiver IP and port, polling interval, priority, display width and name limit, restoration, menu protection, pause/resume.
 - Live Logs: filter, copy or download recent application logs.
-- Audio Mappings includes documented factory labels, row Test/Save/Delete, Save All Changes across both categories, and a persistent padding checkbox. Test uses the active input and pauses automation; press Resume when done. Restore Defaults replaces the mapping tables. AAC is retained as requested, but its exact eISCP input-format label is unverified. Factory labels are from [Onkyo TX-RZ50 listening modes](https://support.onkyousa.com/hc/en-us/articles/9649551709332-TX-RZ50-Listening-Modes-and-Descriptions) and manual pp. 188–190.
+- Audio Mappings includes documented factory labels, row Test/Save/Delete, Save All Changes across both categories, and a persistent padding checkbox. Test uses the active input for a 10-second temporary preview without changing the saved pause setting. Press Resume to cancel a queued or running test; cleanup waits for a safe receiver display. Restore Defaults replaces the mapping tables. AAC is retained as requested, but its exact eISCP input-format label is unverified. Factory labels are from [Onkyo TX-RZ50 listening modes](https://support.onkyousa.com/hc/en-us/articles/9649551709332-TX-RZ50-Listening-Modes-and-Descriptions) and manual pp. 188–190.
 - Backup and restore: export or import configuration and reset mappings to defaults.
 
-Manual test and restore operations pause automatic renaming. Resume using the header button. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
+Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore pauses automatic renaming; use Resume in the header to resume. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
 
 ## Authentication
 
@@ -103,7 +103,7 @@ The entrypoint starts as root only to prepare the /config directory and OCD-owne
 
 ## Behavior and limitations
 
-OCD polls every five seconds by default and writes only when the target name differs from the actual stored name. No cooldown is imposed. Names accept up to 10 printable ASCII characters to preserve the supplied defaults; the TX-RZ50 shows only nine name characters before clipping alongside volume. The character counter excludes trailing spaces and flags aliases longer than nine. Add Padding to Names is enabled by default and right-pads names to the receiver protocol field width; disabling it sends unpadded names. Unpadded writes require hardware verification. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
+OCD polls every five seconds by default and writes only when the target name differs from the actual stored name. Automatic writes require two consecutive stable readings of the receiver input, audio format/listening mode and (when menu protection is enabled) normal display. The receiver input/audio/display are rechecked immediately before writing. Temporary unrecognized audio must persist for at least 10 seconds before restoring the original name. Names accept up to 10 printable ASCII characters to preserve the supplied defaults; the TX-RZ50 shows only nine name characters before clipping alongside volume. The character counter excludes trailing spaces and flags aliases longer than nine. Add Padding to Names is enabled by default and right-pads names to the receiver protocol field width; disabling it sends unpadded names. Unpadded writes require hardware verification. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
 
 The RZ50 commands used for BD/DVD are `sNMCQSTNSLBD ` and `sNMCSLBD NMAtmos        ` (trailing spaces are meaningful). Writes are verified by reading the saved name back. Multiple concurrent controllers or connections from the same source IP may interfere; deploy on a different LAN host if a Home Assistant integration competes for receiver connections.
 
@@ -115,6 +115,7 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
+- 0.2.5 preview: temporary tests and Resume cancellation, explicit operation status, two stable readings and final menu/audio checks, and a 10-second no-audio restoration grace period. Remote activity between a final query and rename cannot be ruled out.
 - 0.2.4 preview: updated supplied default labels, factory-name columns, padding option, bulk save, per-row Test, expandable help, and Pure Audio exclusion. Back up existing mappings before updating unchanged defaults; preserve custom labels. Display mode is now WebUI-only.
 - 0.2.3 preview: 41 canonical TX-RZ50 listening modes, 18 canonical codecs, strict alias matching, removal of glyph injection, legacy mapping backup and migration, and safe glyph-name recovery.
 - 0.2.2 preview: optional native Dolby glyph insertion, safe WebUI representation, physical character counting, and glyph-aware name validation.

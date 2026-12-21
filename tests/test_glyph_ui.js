@@ -25,3 +25,8 @@ assert(mappingView.indexOf('save-map') < mappingView.indexOf('delete-map'));
 assert(mappingView.indexOf('Add Padding to Names</label>') < mappingView.indexOf('Save All Changes</button>'));
 assert(mappingView.includes('Restore Defaults</button>'));
 console.log("PASS: mapping controls and cross-category drafts");
+
+assert(source.includes("s.test_active"));
+assert(source.includes("updateHeader();if(force"));
+assert(source.includes("seq!==refreshSequence"));
+console.log("PASS: temporary test control and status updates");

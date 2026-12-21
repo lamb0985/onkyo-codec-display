@@ -5,7 +5,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.4"
+VERSION = "0.2.5"
+TEST_SECONDS = 10
+TEST_WAIT_SECONDS = 20
+NO_AUDIO_GRACE = 10
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -297,13 +300,37 @@ class Receiver:
 
 class Manager:
     def __init__(self,store):
-        self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver"}; self.actions=queue.Queue(maxsize=25)
+        self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
         self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
+        self.pending_test=None; self.preview=None; self.control_generation=0
+        self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
+    def reset_observation(self):
+        self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
+    def cancel_tests(self):
+        # Caller holds store.lock. A written preview is cleaned up on a safe poll.
+        self.pending_test=None
+        if self.preview: self.preview["until"]=0
+        self.control_generation+=1
+        self.reset_observation()
+        self.note("Paused" if self.store.settings["paused"] else "Resume requested; waiting for a safe receiver reading","paused" if self.store.settings["paused"] else "settling")
+    def queue_test(self,action):
+        # Caller holds store.lock. Latest test replaces an unexecuted test.
+        self.pending_test={**action,"expires":time.monotonic()+max(TEST_WAIT_SECONDS,3*self.store.settings["interval"])}
+        self.control_generation+=1
+        self.note("Test queued; waiting for a stable receiver display","testing")
+    def audio_key(self,active,audio):
+        # Track both codec and listening mode even when only one is displayed.
+        fields=audio[3:].split(",")
+        return (active,tuple(x.strip().casefold() for x in fields[:6]))
+    def observe(self,key):
+        if key==self.stable_key: self.stable_reads+=1
+        else: self.stable_key=key; self.stable_reads=1
+        return self.stable_reads>=2
     def log(self,text):
         print(text,flush=True)
         with self.loglock: self.logbuf.append({"time":time.strftime("%Y-%m-%d %H:%M:%S"),"message":text})
-    def note(self,text):
-        self.status["message"]=text
+    def note(self,text,operation="waiting"):
+        self.status.update(message=text,operation=operation)
         if text!=self.last_status: self.log(text); self.last_status=text
     def discover(self,r,host):
         try:
@@ -319,7 +346,7 @@ class Manager:
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
-    def update_name(self,r,id,target,settings,active,pad=True):
+    def update_name(self,r,id,target,settings,active,pad=True,expected=None,generation=None):
         field=r.name(id); current=field.strip()
         with self.store.lock:
             item=self.store.inputs[id]
@@ -327,16 +354,24 @@ class Manager:
                 if item["original_name"] is None: item["original_name"]=safe_legacy_label(current,convert_marker=False)
                 item["current_name"]=current; self.store.save("inputs.json",self.store.inputs)
         if current==target: return True
+        # Check the input and complete audio state again immediately before writing.
+        if r.send("SLIQSTN")[3:].upper()!=active:
+            self.reset_observation(); self.note("Input changed; waiting for stability","settling"); return False
+        if expected is not None and self.audio_key(active,r.send("IFAQSTN"))!=expected[0]:
+            self.reset_observation(); self.note("Audio changed; waiting for stability","settling"); return False
         if settings["menu_protection"]:
             active_name=current if active==id else r.name(active).strip() if active in SELECTORS else ""
-            if not normal_display(r.display(),active_name,settings["display_width"]): self.note("Display busy; rename suspended"); return
-        if r.send("SLIQSTN")[3:].upper()!=active: return
-        if pad: r.rename(id,target,field)
-        else: r.rename(id,target,field,pad=False)
+            display=r.display()
+            if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
+                self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return False
         with self.store.lock:
+            if generation is not None and generation!=self.control_generation: return False
+            if pad: r.rename(id,target,field)
+            else: r.rename(id,target,field,pad=False)
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
+        self.reset_observation()
         self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
-    def repair_glyph_names(self,r,settings,active):
+    def repair_glyph_names(self,r,settings,active,expected=None,generation=None):
         # Check the active input once per process and any known affected inputs.
         # Only rewrite a name actually containing the old control bytes; respect setup menus.
         pending=set(settings.get("glyph_repair_pending",[]))
@@ -346,7 +381,7 @@ class Manager:
                 current=r.name(id).strip()
                 if "\x12" in current or "\x13" in current:
                     target=safe_legacy_label(current) or SELECTORS[id][1][:10]
-                    if not self.update_name(r,id,target,settings,active): continue
+                    if not self.update_name(r,id,target,settings,active,expected=expected,generation=generation): continue
                     self.log(f"Recovered unsafe legacy input name on {id}")
                 self.glyph_checked.add(id)
                 if id in pending:
@@ -356,55 +391,137 @@ class Manager:
             except Exception as e: self.note("Legacy name recovery pending: "+str(e))
 
     def poll(self):
-        cfg=self.store.snapshot(); settings=cfg["settings"]
-        if not settings["host"]: self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
+        with self.store.lock:
+            cfg=self.store.snapshot(); generation=self.control_generation
+        settings=cfg["settings"]
+        if not settings["host"]:
+            self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
         r=Receiver(settings["host"],settings["port"])
         active=r.send("SLIQSTN")[3:].upper(); audio=r.send("IFAQSTN"); fields=audio[3:].split(",")
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try: self.status["display"]=r.display()
         except Exception: self.status["display"]=""
-        if self.identity!=settings["host"]: self.identity=settings["host"]; self.glyph_checked.clear(); self.discover(r,settings["host"])
+        if self.identity!=settings["host"]:
+            self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation(); self.discover(r,settings["host"])
+        now=time.monotonic()
+        with self.store.lock:
+            if generation!=self.control_generation: return
+            if self.pending_test and now>=self.pending_test["expires"]:
+                self.pending_test=None; self.log("Test expired before the receiver was ready")
+            pending=self.pending_test
+            preview=copy.copy(self.preview)
         if len(fields)>4 and pure_audio(fields[4]):
-            self.note("Pure Audio; display renaming suspended"); return
-        if active in SELECTORS: self.repair_glyph_names(r,settings,active)
-        while not self.actions.empty():
-            action=self.actions.get_nowait()
-            try:
-                if action.get("active_test") and action["id"]!=active:
-                    self.log("Test cancelled: active input changed"); continue
-                for id in (list(SELECTORS) if action["id"]=="all" else [active if action["id"]=="active" else action["id"]]):
-                    item=self.store.snapshot()["inputs"][id]
-                    target=action.get("name") if action["action"]=="test" else item["original_name"]
-                    if target:
-                        label=valid_label(target,settings["name_limit"])
-                        if action["action"]=="test" and not action.get("add_padding",settings["add_padding"]):
-                            self.update_name(r,id,label,settings,active,pad=False)
-                        else: self.update_name(r,id,label,settings,active)
-            except Exception as e: self.log("Action failed: "+str(e))
-        if active not in SELECTORS or active not in cfg["inputs"]: self.note("Unsupported active input"); return
-        cfg=self.store.snapshot(); settings=cfg["settings"]; item=cfg["inputs"][active]
-        if settings["paused"] or not item["enabled"]: self.note("Automatic renaming paused for input"); return
+            self.reset_observation(); self.note("Pure Audio; display renaming suspended","menu_protection"); return
+        if active not in SELECTORS or active not in cfg["inputs"]:
+            self.reset_observation(); self.note("Unsupported active input"); return
+        item=cfg["inputs"][active]
+        current=r.name(active).strip()
+        key=self.audio_key(active,audio)
+        display=self.status["display"]
+        expected=(key,display)
+        if settings["menu_protection"] and not normal_display(display,current,settings["display_width"]):
+            self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return
+        stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
         if target is None:
-            target=item["original_name"] if settings["restore_no_audio"] else None
+            if self.no_audio_since is None: self.no_audio_since=(active,now)
+            elif self.no_audio_since[0]!=active: self.no_audio_since=(active,now)
+        else: self.no_audio_since=None
+        if not stable:
+            self.note("Waiting for two stable receiver readings","settling"); return
+
+        # Manual previews never change the persistent pause setting.
+        if pending and pending.get("active_test") and pending["id"]!=active:
+            with self.store.lock:
+                if self.pending_test is pending: self.pending_test=None
+            self.log("Test cancelled: active input changed"); pending=None
+        if preview and (now>=preview["until"] or active!=preview["active"] or (pending and pending["id"]!=preview["id"])):
+            # For an active, enabled input with a recognized alias, normal automation
+            # replaces the preview directly. Otherwise restore its pre-test name.
+            direct=(preview["id"]==active and not settings["paused"] and item["enabled"] and target is not None and not pending)
+            try:
+                label=valid_label(target,settings["name_limit"]) if direct else preview["previous"]
+                if not self.update_name(r,preview["id"],label,settings,active,pad=settings["add_padding"] if direct else True,expected=expected,generation=generation): return
+            except Exception as e:
+                self.log("Test cleanup failed: "+str(e)); self.reset_observation(); return
+            with self.store.lock:
+                if generation!=self.control_generation: return
+                self.preview=None
+            self.note("Monitoring" if direct else "Test finished; previous name restored","monitoring" if direct else "settling"); return
+        if pending:
+            with self.store.lock:
+                if generation!=self.control_generation or self.pending_test is not pending: return
+                self.pending_test=None
+            try:
+                id=pending["id"]; previous=preview["previous"] if preview else r.name(id).strip()
+                # Keep cleanup information even if the write succeeds but readback fails.
+                with self.store.lock:
+                    if generation!=self.control_generation: return
+                    self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS}
+                ok=self.update_name(r,id,pending["name"],settings,active,pad=pending.get("add_padding",settings["add_padding"]),expected=expected,generation=generation)
+                if not ok:
+                    with self.store.lock:
+                        if self.preview: self.preview["until"]=0
+                    self.log("Test not applied; receiver changed or was busy"); return
+                with self.store.lock:
+                    if generation==self.control_generation and self.preview: self.preview["until"]=time.monotonic()+TEST_SECONDS
+                self.note("Testing name; automatic monitoring resumes in 10 seconds","testing"); return
+            except Exception as e:
+                with self.store.lock:
+                    if self.preview: self.preview["until"]=0
+                self.reset_observation(); self.note("Test failed: "+str(e),"test_failed"); return
+        if preview:
+            self.note("Testing name; automatic monitoring resumes automatically","testing"); return
+
+        self.repair_glyph_names(r,settings,active,expected=expected,generation=generation)
+        if self.stable_reads<2: return
+        # Restore requests are explicit. Process one changed input per safe poll;
+        # after a rename, the receiver must settle again before the next write.
+        if not self.actions.empty():
+            try:
+                action=self.actions.get_nowait()
+                remaining=action.get("remaining",list(SELECTORS) if action["id"]=="all" else [action["id"]])
+                while remaining:
+                    id=remaining[0]
+                    original=self.store.snapshot()["inputs"][id]["original_name"]
+                    if original:
+                        changed=r.name(id).strip()!=original
+                        if not self.update_name(r,id,valid_label(original,settings["name_limit"]),settings,active,expected=expected,generation=generation): break
+                        remaining=remaining[1:]
+                        if changed: break
+                    else: remaining=remaining[1:]
+                if remaining:
+                    self.actions.put_nowait({**action,"remaining":remaining})
+            except Exception as e: self.log("Action failed: "+str(e))
+            return
+        if settings["paused"] or not item["enabled"]:
+            self.note("Automatic renaming paused for input","paused"); return
+        if target is None:
+            if not settings["restore_no_audio"]:
+                self.note("No recognized audio; waiting","waiting"); return
+            if self.no_audio_since is None or now-self.no_audio_since[1]<NO_AUDIO_GRACE:
+                self.note("Waiting for audio (10-second grace period)","settling"); return
+            target=item["original_name"]
         if not target: self.note("No recognized audio; waiting"); return
         label=valid_label(target,settings["name_limit"])
-        if settings["add_padding"] or target==item["original_name"]:
-            updated=self.update_name(r,active,label,settings,active)
-        else:
-            updated=self.update_name(r,active,label,settings,active,pad=False)
-        if updated: self.note("Monitoring")
+        updated=self.update_name(r,active,label,settings,active,pad=settings["add_padding"] or target==item["original_name"],expected=expected,generation=generation)
+        if updated: self.note("Monitoring","monitoring")
     def run(self):
         while True:
             start=time.monotonic()
             try:self.poll()
             except Exception as e:
-                self.status["connected"]=False; self.note("Receiver communication: "+str(e))
+                self.reset_observation(); self.status["connected"]=False; self.note("Receiver communication: "+str(e),"disconnected")
             time.sleep(max(0.1,self.store.snapshot()["settings"]["interval"]-(time.monotonic()-start)))
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
-        with self.store.lock: auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
-        return {"version":VERSION,**self.store.snapshot(),"status":copy.deepcopy(self.status),"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
+        with self.store.lock:
+            auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
+            status=copy.deepcopy(self.status)
+            status["test_active"]=self.pending_test is not None or (self.preview is not None and self.preview["until"]>time.monotonic())
+            status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
+            status["test_pending"]=self.pending_test is not None
+            return {"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -456,7 +573,10 @@ def handler(manager):
                     elif path=="/api/settings":
                         new=validate_settings(data,store.settings)
                         if new["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Receiver already has saved input names; use a separate configuration for a different receiver")
-                        store.settings=new;store.save("config.json",store.settings);manager.identity=None
+                        store.settings=new;store.save("config.json",store.settings)
+                        if "paused" in data: manager.cancel_tests()
+                        else: manager.control_generation+=1
+                        if new["host"]!=manager.identity: manager.identity=None
                     elif path=="/api/inputs":
                         id=data["id"];item=store.inputs[id]
                         if "original_name" in data: item["original_name"]=valid_label(data["original_name"],store.settings["name_limit"])
@@ -511,6 +631,7 @@ def handler(manager):
                         manager.identity=None
                     elif path=="/api/action":
                         data.pop("active_test",None)
+                        data.pop("remaining",None)
                         id=data["id"]; action=data["action"]
                         if action not in ("restore","test") or (id not in ("all","active") and id not in SELECTORS) or (id=="all" and action!="restore") or (id=="active" and action!="test"):raise ValueError("Invalid action")
                         if action=="test":
@@ -521,9 +642,13 @@ def handler(manager):
                                 if pure_audio(manager.status["listening_mode"]): raise ValueError("Pure Audio turns off the display")
                                 data["id"]=manager.status["active"]
                                 data["active_test"]=True
-                        if manager.actions.full(): raise ValueError("Action queue is full")
-                        store.settings["paused"]=True;store.save("config.json",store.settings)
-                        manager.actions.put_nowait(data)
+                        if action=="test":
+                            manager.queue_test(data)
+                        else:
+                            if manager.actions.full(): raise ValueError("Action queue is full")
+                            store.settings["paused"]=True;store.save("config.json",store.settings)
+                            manager.cancel_tests()
+                            manager.actions.put_nowait(data)
                     else:return self.respond(404,{"error":"Not found"})
                 return self.respond(200,{"ok":True})
             except (ValueError,KeyError,TypeError,queue.Full) as e:return self.respond(400,{"error":str(e)})

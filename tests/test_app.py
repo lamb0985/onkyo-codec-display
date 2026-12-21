@@ -122,18 +122,125 @@ class TestOCD(unittest.TestCase):
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
             r.rename("10","Atmos","Volume       ")
             send.assert_called_once_with("sNMCSLBD NMAtmos        ",write=True)
-    def test_immediate_rename_and_restore(self):
+    def test_stable_rename_and_restore_delay(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.settings["host"]="test";s.inputs["10"]["original_name"]="Volume"
             m=Manager(s);m.identity="test"
             r=MagicMock(); r.name.return_value="Volume       "; r.display.return_value="Volume   -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-            with patch("app.Receiver",return_value=r):m.poll()
+            with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0):
+                m.poll();r.rename.assert_not_called()
+                m.poll()
             r.rename.assert_called_once_with("10","DD Atmos","Volume       ")
             r.reset_mock();r.name.return_value="DD Atmos     ";r.display.return_value="DD Atmos -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFA,,,,Dolby Atmos,5.1.4 ch,"
-            with patch("app.Receiver",return_value=r):m.poll()
+            with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=5) as clock:
+                m.poll();clock.return_value=10;m.poll();r.rename.assert_not_called()
+                clock.return_value=15;m.poll()
             r.rename.assert_called_once_with("10","Volume","DD Atmos     ")
+
+    def receiver_fixture(self,td):
+        s=Store(Path(td)); s.settings["host"]="test"; s.inputs["10"]["original_name"]="Volume"
+        m=Manager(s);m.identity="test"
+        r=MagicMock()
+        data={"name":"Volume","audio":"IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,","display":None}
+        r.name.side_effect=lambda id:data["name"].ljust(13)
+        r.display.side_effect=lambda:data["display"] if data["display"] is not None else data["name"].ljust(9)+"-32.0"
+        r.send.side_effect=lambda cmd:"SLI10" if cmd=="SLIQSTN" else data["audio"]
+        r.rename.side_effect=lambda id,label,field,**kw:data.update(name=label)
+        return s,m,r,data
+
+    def test_menu_and_mode_switch_debounce(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            with patch("app.Receiver",return_value=r):
+                m.poll()
+                data["display"]="1.I/O Assign"; m.poll(); m.poll()
+                r.rename.assert_not_called()
+                self.assertEqual(m.status["operation"],"menu_protection")
+                data["display"]=None; m.poll()
+                data["audio"]="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,5.1.4 ch,";m.poll()
+                r.rename.assert_not_called()
+                m.poll()
+                r.rename.assert_called_once_with("10","Direct","Volume       ")
+
+    def test_final_display_and_audio_guard(self):
+        for changed in ("display","audio"):
+            with TemporaryDirectory() as td:
+                s,m,r,data=self.receiver_fixture(td)
+                with patch("app.Receiver",return_value=r):
+                    m.poll()
+                    if changed=="display":
+                        r.display.side_effect=["Volume   -32.0","1.I/O Assign"]
+                    else:
+                        r.send.side_effect=["SLI10",data["audio"],"SLI10","IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,5.1.4 ch,"]
+                    m.poll()
+                    r.rename.assert_not_called()
+
+    def test_transient_audio_loss_does_not_restore(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            data["name"]="DD Atmos"
+            known=data["audio"]
+            with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0) as clock:
+                m.poll();m.poll()
+                data["audio"]="IFA,,,,Dolby Atmos,5.1.4 ch,"
+                clock.return_value=5;m.poll();clock.return_value=10;m.poll()
+                data["audio"]=known;clock.return_value=11;m.poll();clock.return_value=16;m.poll()
+                r.rename.assert_not_called()
+
+    def test_test_preview_and_resume(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0) as clock:
+                m.queue_test({"id":"10","name":"Test","active_test":True})
+                m.poll();m.poll()
+                self.assertEqual(data["name"],"Test")
+                self.assertFalse(s.settings["paused"])
+                self.assertTrue(m.snapshot()["status"]["test_active"])
+                clock.return_value=5;m.poll()
+                self.assertEqual(data["name"],"Test")
+                m.cancel_tests()
+                self.assertFalse(m.snapshot()["status"]["test_active"])
+                m.poll();m.poll()
+                self.assertEqual(data["name"],"DD Atmos")
+                self.assertIsNone(m.preview)
+
+    def test_preview_expires_even_if_manually_paused(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            s.settings["paused"]=True
+            with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0) as clock:
+                m.queue_test({"id":"10","name":"Test"})
+                m.poll();m.poll();self.assertEqual(data["name"],"Test")
+                clock.return_value=5;m.poll()
+                clock.return_value=10;m.poll()
+                self.assertEqual(data["name"],"Volume")
+                self.assertTrue(s.settings["paused"])
+                self.assertIsNone(m.preview)
+
+    def test_failed_preview_does_not_pause_or_repeat(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            data["name"]="DD Atmos"
+            r.rename.side_effect=RuntimeError("Name write could not be verified")
+            with patch("app.Receiver",return_value=r):
+                m.queue_test({"id":"10","name":"Test"})
+                m.poll();m.poll()
+                self.assertEqual(m.status["operation"],"test_failed")
+                self.assertFalse(s.settings["paused"])
+                m.poll();m.poll()
+                self.assertIsNone(m.preview)
+                r.rename.assert_called_once()
+
+    def test_cancel_queued_preview(self):
+        with TemporaryDirectory() as td:
+            s,m,r,data=self.receiver_fixture(td)
+            data["name"]="DD Atmos"
+            m.queue_test({"id":"10","name":"Test"})
+            m.cancel_tests()
+            with patch("app.Receiver",return_value=r):m.poll();m.poll()
+            self.assertIsNone(m.pending_test);r.rename.assert_not_called()
 
 if __name__=="__main__":unittest.main()
 
