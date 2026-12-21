@@ -31,7 +31,7 @@ services:
       - ./config:/config
 ```
 
-Replace the example address with your receiver's address. To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. The config mount is optional; removing an unmounted container discards its settings and original-name backups.
+Replace the example address with your receiver's address. To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. For every installation method, select a dedicated persistent host directory and mount it at `/config`. Replace `./config` in Compose or the Config host path in the Unraid template with your chosen directory. Reuse that same directory when updating OCD; removing an unmounted container discards its settings and original-name backups.
 
 ## Dedicated LAN IP (optional)
 
@@ -40,6 +40,32 @@ Use [compose.macvlan.yaml](compose.macvlan.yaml) instead of the bridge Compose f
 Edit the network settings directly in the Compose file: `ONKYO_IP` (example 192.168.1.95), `ipv4_address` (example 192.168.1.96; choose an unused IP outside the DHCP allocation range), `parent` (example eno1), `subnet` (example 192.168.1.0/24), and `gateway` (example 192.168.1.1). Adapt these example values to your environment and do not deploy both Compose files at once. No separate environment substitutions are required.
 
 Macvlan requires a supported Linux host and LAN interface. The container uses its own address and WEBUI_PORT (8080 by default; set WEBUI_PORT to another port if desired), so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
+
+## Docker CLI installation (without Compose)
+
+Download either standalone Bash script from this repository and run it on the Docker host. Both prompt for a **dedicated absolute host configuration directory** (for example `/opt/ocd/config`), the receiver IP/hostname, and PUID/PGID. They bind-mount the selected directory to `/config`, pull `lamb0985/ocd:latest`, and create the container with `--restart unless-stopped`. They will not remove or replace an existing container named `ocd`.
+
+### Standard bridge network
+
+Use [docker-run.sh](docker-run.sh) for the normal Docker bridge installation:
+
+```bash
+bash docker-run.sh
+```
+
+Choose an available host port (default 8080). Open the Docker host's IP address on that port.
+
+### Dedicated LAN IP (macvlan)
+
+Use [docker-run-macvlan.sh](docker-run-macvlan.sh) for a dedicated IP on your LAN:
+
+```bash
+bash docker-run-macvlan.sh
+```
+
+In addition to your config directory, enter the Linux host's parent LAN interface, IPv4 subnet, gateway, and an **unused local IPv4 address for OCD** in that subnet. Reserve or exclude that IP from your DHCP pool before continuing; Docker cannot reliably identify addresses already in use by other LAN devices. The script creates the selected macvlan network if needed or reuses an exactly matching network. Open OCD's dedicated IP on the chosen WebUI port (default 8080); no host port mapping is needed. Use another LAN device if the Docker host cannot directly reach the macvlan container.
+
+Use only one of the Docker CLI, Compose, or Unraid installation methods for the same receiver. Both CLI scripts display their output and copy it to the clipboard when a supported clipboard is available. Initial authentication is admin/admin; change it immediately in the WebUI.
 
 ## WebUI
 
