@@ -8,16 +8,16 @@ class TestOCD(unittest.TestCase):
     def setUp(self):
         self.maps={"listening_modes":DEFAULT_MODES,"audio_codecs":DEFAULT_CODECS}
     def test_modes(self):
-        for actual, expected in (("AllCh Stereo","All Stereo"),("Stereo","Stereo"),("Dolby Atmos","DD Atmos"),("Dolby Audio - Surr","Surround"),("DTS Neural:X","Neural:X")):
+        for actual, expected in (("AllCh Stereo","AllCh Ste"),("Stereo","Stereo"),("Dolby Atmos","Atmos"),("Dolby Audio - Surr","Surround"),("DTS Neural:X","DTS NX")):
             audio=f"IFAHDMI 1,Dolby TrueHD,48 kHz,7.1 ch,{actual},5.1.4 ch,"
             self.assertEqual(desired_label(audio,self.maps,"LISTENING_MODE"),expected)
-            self.assertEqual(desired_label(audio,self.maps,"CODEC"),"DD TrueHD")
+            self.assertEqual(desired_label(audio,self.maps,"CODEC"),"TrueHD")
     def test_approved_defaults_and_factory_names(self):
-        self.assertEqual(DEFAULT_MODES["Game-RPG"],"G-RPG")
-        self.assertEqual(DEFAULT_MODES["Studio-Mix"],"Studio-Mix")
+        self.assertEqual(DEFAULT_MODES["Game-RPG"],"RPG")
+        self.assertEqual(DEFAULT_MODES["Studio-Mix"],"StudioMix")
         self.assertEqual(DEFAULT_MODES["Theater-Dimensional"],"T-D")
         self.assertEqual(DEFAULT_MODES["Dolby TrueHD"],"TrueHD")
-        self.assertEqual(DEFAULT_CODECS["Dolby TrueHD"],"DD TrueHD")
+        self.assertEqual(DEFAULT_CODECS["Dolby TrueHD"],"TrueHD")
         self.assertNotIn("Pure Audio",DEFAULT_MODES)
         self.assertEqual(FACTORY_NAMES["listening_modes"]["Dolby Surround"],"DSur")
         self.assertEqual(FACTORY_NAMES["listening_modes"]["All Channel Stereo"],"AllCh Stereo")
@@ -36,13 +36,31 @@ class TestOCD(unittest.TestCase):
             s=Store(d)
             self.assertEqual(s.mappings["listening_modes"]["Dolby Surround"],"Surround")
             self.assertEqual(s.mappings["listening_modes"]["DTS"],"Custom")
-            self.assertEqual(s.mappings["listening_modes"]["Game-RPG"],"G-RPG")
+            self.assertEqual(s.mappings["listening_modes"]["Game-RPG"],"RPG")
             self.assertNotIn("Pure Audio",s.mappings["listening_modes"])
             self.assertNotIn("AAC",s.mappings["audio_codecs"])
             self.assertEqual(s.settings["priority"],"CODEC")
             self.assertNotIn("add_padding",s.settings)
             self.assertEqual(json.loads((d/"mappings-pre-0.2.4.json").read_text()),old)
             self.assertEqual(Store(d).mappings,s.mappings)
+    def test_current_saved_maps_preserved_and_readme_matches_defaults(self):
+        import copy,json
+        with TemporaryDirectory() as td:
+            d=Path(td)
+            initial=Store(d)
+            self.assertEqual(initial.mappings,DEFAULT_MAPS)
+            saved=copy.deepcopy(initial.mappings)
+            saved["listening_modes"]["Dolby Atmos"]="DD Atmos"
+            saved["audio_codecs"]["DTS"]="Custom"
+            del saved["listening_modes"]["Stereo"]
+            initial.save("mappings.json",saved)
+            self.assertEqual(Store(d).mappings,saved)
+        readme=(Path(__file__).resolve().parents[1]/"README.md").read_text()
+        section=readme.split("## Default audio mappings",1)[1].split("## Behavior and limitations",1)[0]
+        for kind,heading in (("listening_modes","Listening Modes"),("audio_codecs","Audio Codecs")):
+            table=section.split("### "+heading,1)[1].split("### ",1)[0]
+            rows=[line.strip("|").split("|") for line in table.splitlines() if line.startswith("| ")][1:]
+            self.assertEqual({k.strip():v.strip() for k,v in rows},DEFAULT_MAPS[kind])
     def test_pure_audio_no_rename(self):
         audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Pure Audio,5.1.4 ch,"
         for priority in ("CODEC","LISTENING_MODE"):
@@ -65,8 +83,8 @@ class TestOCD(unittest.TestCase):
             self.assertTrue(normal_display(display,name))
         self.assertFalse(normal_display("1.I/O Assign","Atmos"))
     def test_labels(self):
-        for name in DEFAULT_MODES.values():valid_label(name)
-        for name in DEFAULT_CODECS.values():valid_label(name)
+        for name in DEFAULT_MODES.values():self.assertEqual(valid_label(name,9),name)
+        for name in DEFAULT_CODECS.values():self.assertEqual(valid_label(name,9),name)
         with self.assertRaises(ValueError):valid_label("12345678901")
     def test_ascii_only(self):
         self.assertEqual(valid_label("[DD] Atmos"),"[DD] Atmos")
@@ -98,7 +116,7 @@ class TestOCD(unittest.TestCase):
             (d/"mappings.json").write_text(json.dumps(legacy))
             s=Store(d)
             self.assertEqual(len(s.mappings["listening_modes"]),40)
-            self.assertEqual(s.mappings["listening_modes"]["Dolby Atmos"],"DD Atmos")
+            self.assertEqual(s.mappings["listening_modes"]["Dolby Atmos"],"Atmos")
             self.assertEqual(s.mappings["audio_codecs"]["Dolby Atmos"],"My Codec")
             self.assertEqual(json.loads((d/"mappings-pre-0.2.3.json").read_text()),legacy)
             self.assertEqual(Store(d).mappings,s.mappings)
@@ -133,8 +151,8 @@ class TestOCD(unittest.TestCase):
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0):
                 m.poll();r.rename.assert_not_called()
                 m.poll()
-            r.rename.assert_called_once_with("10","DD Atmos")
-            r.reset_mock();r.name.return_value="DD Atmos     ";r.display.return_value="DD Atmos -32.0"
+            r.rename.assert_called_once_with("10","Atmos")
+            r.reset_mock();r.name.return_value="Atmos        ";r.display.return_value="Atmos    -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFA,,,,Dolby Atmos,5.1.4 ch,"
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=5) as clock:
                 m.poll();clock.return_value=10;m.poll();r.rename.assert_not_called()
@@ -182,7 +200,7 @@ class TestOCD(unittest.TestCase):
     def test_transient_audio_loss_does_not_restore(self):
         with TemporaryDirectory() as td:
             s,m,r,data=self.receiver_fixture(td)
-            data["name"]="DD Atmos"
+            data["name"]="Atmos"
             known=data["audio"]
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0) as clock:
                 m.poll();m.poll()
@@ -205,7 +223,7 @@ class TestOCD(unittest.TestCase):
                 m.cancel_tests()
                 self.assertFalse(m.snapshot()["status"]["test_active"])
                 m.poll();m.poll()
-                self.assertEqual(data["name"],"DD Atmos")
+                self.assertEqual(data["name"],"Atmos")
                 self.assertIsNone(m.preview)
 
     def test_preview_expires_even_if_manually_paused(self):
@@ -224,7 +242,7 @@ class TestOCD(unittest.TestCase):
     def test_failed_preview_does_not_pause_or_repeat(self):
         with TemporaryDirectory() as td:
             s,m,r,data=self.receiver_fixture(td)
-            data["name"]="DD Atmos"
+            data["name"]="Atmos"
             r.rename.side_effect=RuntimeError("Name write could not be verified")
             with patch("app.Receiver",return_value=r):
                 m.queue_test({"id":"10","name":"Test"})
@@ -238,7 +256,7 @@ class TestOCD(unittest.TestCase):
     def test_cancel_queued_preview(self):
         with TemporaryDirectory() as td:
             s,m,r,data=self.receiver_fixture(td)
-            data["name"]="DD Atmos"
+            data["name"]="Atmos"
             m.queue_test({"id":"10","name":"Test"})
             m.cancel_tests()
             with patch("app.Receiver",return_value=r):m.poll();m.poll()

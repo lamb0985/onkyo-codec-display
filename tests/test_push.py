@@ -25,7 +25,7 @@ class MockAVR:
         self.server.settimeout(.1)
         self.port=self.server.getsockname()[1]
         self.stop=threading.Event()
-        self.conn=None;self.commands=[];self.connections=0;self.name="DD Atmos"
+        self.conn=None;self.commands=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
         self.menu=None
         self.lock=threading.Lock()
@@ -86,7 +86,7 @@ class TestPush(unittest.TestCase):
         with TemporaryDirectory() as td:
             avr=MockAVR()
             s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300)
-            s.inputs["10"].update(original_name="BD/DVD",current_name="DD Atmos")
+            s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
             m=Manager(s); stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
             try:

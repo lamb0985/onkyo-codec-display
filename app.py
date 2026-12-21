@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.9"
+VERSION = "0.2.10"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 NO_AUDIO_GRACE = 10
@@ -45,27 +45,67 @@ LEGACY_CODECS = {a: label for label, aliases in GROUPS.items() if label in ("Atm
 LEGACY_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","Dolby Atmos/DDP":"Atmos","Dolby Atmos/MAT":"Atmos"})
 # (Canonical name, display label, legacy group)
 MODE_ROWS = [
-    ("Dolby Atmos","DD Atmos","Atmos"), ("Dolby Surround","Surround","Dolby Surr"),
-    ("Dolby Digital","DD","Dolby D"), ("Dolby Digital Plus","DD+","Dolby D+"),
+    ("Dolby Atmos","Atmos","Atmos"),
+    ("Dolby Surround","Surround","Dolby Surr"),
+    ("Dolby Digital","Digital","Dolby D"),
+    ("Dolby Digital Plus","Digital+","Dolby D+"),
     ("Dolby TrueHD","TrueHD","TrueHD"),
-    ("DTS","DTS","DTS"), ("DTS:X","DTS:X","DTS:X"), ("DTS Neural:X","Neural:X","Neural:X"),
-    ("DTS 96/24","DTS 96/24","DTS 96/24"), ("DTS Express","DTS Exp","DTSExpress"),
-    ("DTS-HD Master Audio","DTS-HD MA","DTS-HD MA"), ("DTS-HD High Resolution","DTS-HD HR","DTS-HD HR"),
-    ("DTS-ES Discrete","DTS-ES Dis","DTS-ES Dis"), ("DTS-ES Matrix","DTS-ES Mtx","DTS-ES Mtx"),
-    ("IMAX DTS","IMAX DTS","IMAX DTS"), ("IMAX DTS:X","IMAX DTS:X","IMAX DTS:X"), ("IMAX Neural:X","IMAX NX","IMAX NX"),
-    ("Stereo","Stereo","Stereo"), ("All Channel Stereo","All Stereo","All Stereo"), ("Mono","Mono","Mono"),
-    ("Mono Music","Mono Music","Mono Music"), ("Direct","Direct","Direct"),
-    ("Multichannel","Multich","MCH PCM"), ("PCM","PCM","PCM"), ("DSD","DSD","DSD"),
-    ("THX Cinema","THX Cinema","THX Cinema"), ("THX Music","THX Music","THX Music"), ("THX Games","THX Games","THX Games"),
-    ("THX Select Cinema","THX SelCin","THX SelCin"), ("THX Select Music","THX SelMus","THX SelMus"), ("THX Select Games","THX SelGam","THX SelGam"),
-    ("Orchestra","Orchestra","Orchestra"), ("Unplugged","Unplugged","Unplugged"), ("Studio-Mix","Studio-Mix","Studio Mix"),
-    ("TV Logic","TV Logic","TV Logic"), ("Theater-Dimensional","T-D","Theater-D"),
-    ("Game-Action","G-Action","GameAction"), ("Game-Rock","G-Rock","Game Rock"), ("Game-RPG","G-RPG","Game RPG"), ("Game-Sports","G-Sports","GameSports")
+    ("DTS","DTS","DTS"),
+    ("DTS:X","DTSX","DTS:X"),
+    ("DTS Neural:X","DTS NX","Neural:X"),
+    ("DTS 96/24","DTS 96/24","DTS 96/24"),
+    ("DTS Express","Express","DTSExpress"),
+    ("DTS-HD Master Audio","DTS-HD MA","DTS-HD MA"),
+    ("DTS-HD High Resolution","DTS-HD HR","DTS-HD HR"),
+    ("DTS-ES Discrete","Discrete","DTS-ES Dis"),
+    ("DTS-ES Matrix","Matrix","DTS-ES Mtx"),
+    ("IMAX DTS","IMAX DTS","IMAX DTS"),
+    ("IMAX DTS:X","IMAX DTSX","IMAX DTS:X"),
+    ("IMAX Neural:X","IMAX NX","IMAX NX"),
+    ("Stereo","Stereo","Stereo"),
+    ("All Channel Stereo","AllCh Ste","All Stereo"),
+    ("Mono","Mono","Mono"),
+    ("Mono Music","MonoMusic","Mono Music"),
+    ("Direct","Direct","Direct"),
+    ("Multichannel","Multich","MCH PCM"),
+    ("PCM","PCM","PCM"),
+    ("DSD","DSD","DSD"),
+    ("THX Cinema","THXCinema","THX Cinema"),
+    ("THX Music","THXMusic","THX Music"),
+    ("THX Games","THXGames","THX Games"),
+    ("THX Select Cinema","THXSelCin","THX SelCin"),
+    ("THX Select Music","THXSelMus","THX SelMus"),
+    ("THX Select Games","THXSelGam","THX SelGam"),
+    ("Orchestra","Orchestra","Orchestra"),
+    ("Unplugged","Unplugged","Unplugged"),
+    ("Studio-Mix","StudioMix","Studio Mix"),
+    ("TV Logic","TV Logic","TV Logic"),
+    ("Theater-Dimensional","T-D","Theater-D"),
+    ("Game-Action","Action","GameAction"),
+    ("Game-Rock","Rock","Game Rock"),
+    ("Game-RPG","RPG","Game RPG"),
+    ("Game-Sports","Sport","GameSports"),
 ]
-CODEC_ROWS = [(name,label,old) for name,label,old in MODE_ROWS if any(a in LEGACY_CODECS for a in GROUPS[old])]
-CODEC_ROWS = [("Multichannel PCM","MCH PCM",old) if name=="Multichannel" else (name,label,old) for name,label,old in CODEC_ROWS]
-CODEC_ROWS = [(name,"DD TrueHD" if name=="Dolby TrueHD" else label,old) for name,label,old in CODEC_ROWS]
-CODEC_ROWS.append(("AAC","AAC","AAC"))
+CODEC_ROWS = [
+    ("Dolby Atmos","Atmos","Atmos"),
+    ("Dolby Digital","DD","Dolby D"),
+    ("Dolby Digital Plus","DD+","Dolby D+"),
+    ("Dolby TrueHD","TrueHD","TrueHD"),
+    ("DTS","DTS","DTS"),
+    ("DTS:X","DTS:X","DTS:X"),
+    ("DTS 96/24","DTS 96/24","DTS 96/24"),
+    ("DTS Express","DTS Expre","DTSExpress"),
+    ("DTS-HD Master Audio","DTS-HD MA","DTS-HD MA"),
+    ("DTS-HD High Resolution","DTS-HD HR","DTS-HD HR"),
+    ("DTS-ES Discrete","ESDiscret","DTS-ES Dis"),
+    ("DTS-ES Matrix","ESMatrix","DTS-ES Mtx"),
+    ("IMAX DTS","IMAX DTS","IMAX DTS"),
+    ("IMAX DTS:X","IMAXDTS:X","IMAX DTS:X"),
+    ("Multichannel PCM","MCH PCM","MCH PCM"),
+    ("PCM","PCM","PCM"),
+    ("DSD","DSD","DSD"),
+    ("AAC","AAC","AAC"),
+]
 DEFAULT_MODES={name:label for name,label,_ in MODE_ROWS}
 DEFAULT_CODECS={name:label for name,label,_ in CODEC_ROWS}
 DEFAULT_MAPS={"listening_modes":DEFAULT_MODES,"audio_codecs":DEFAULT_CODECS}
