@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.1.0.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.0.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -19,15 +19,28 @@ services:
     ports:
       - "8080:8080"
     environment:
+      PUID: "1000"
+      PGID: "100"
+      UMASK: "002"
       ONKYOIP: "192.168.1.100"
       POLL_INTERVAL: "5"
       DISPLAY_MODE: "LISTENING_MODE"
-      REQUIRE_AUTH: "False"
+      REQUIRE_AUTH: "True"
+      AUTH_USER: "admin"
+      AUTH_PSWD: "admin"
     volumes:
       - ./config:/config
 ```
 
 Replace the example address with your receiver's address. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. The config mount is optional; removing an unmounted container discards its settings and original-name backups.
+
+## Dedicated LAN IP (optional)
+
+Use [compose.macvlan.yaml](compose.macvlan.yaml) instead of the bridge Compose file when OCD must have a distinct LAN IP, such as when Home Assistant and OCD share a host and their receiver connections interfere.
+
+Set the Compose interpolation variables: `OCD_LAN_IP` (required, unused IP outside the DHCP allocation range), `OCD_LAN_INTERFACE` (default eno1), `OCD_LAN_SUBNET` (default 192.168.1.0/24), and `OCD_LAN_GATEWAY` (default 192.168.1.1). Adapt network values to your environment and do not deploy both Compose files at once.
+
+Macvlan requires a supported Linux host and LAN interface. The container uses its own address and port 8080, so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
 
 ## WebUI
 
@@ -40,12 +53,33 @@ Replace the example address with your receiver's address. Start the stack and op
 
 Manual test and restore operations pause automatic renaming. Resume using the header button. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
 
+## Authentication
+
+Authentication is enabled by default with **admin / admin** on initial startup. Change these credentials immediately in Settings → WebUI authentication; do not expose OCD directly to the internet. Set `REQUIRE_AUTH=False` to disable it on first initialization. Environment variables initialize authentication only if `/config/auth.json` does not exist; saved values take precedence thereafter.
+
+The WebUI can change the username, password, and whether authentication is required. Password changes are applied immediately; sign in again with the new credentials. The password is never returned by the API or included in configuration exports or application logs.
+
+To configure or recover access manually, edit `/config/auth.json` and restart OCD:
+
+```json
+{
+  "REQUIRE_AUTH": true,
+  "AUTH_USER": "admin",
+  "AUTH_PSWD": "admin"
+}
+```
+
+The file contains plaintext credentials and is restricted to permission 0600. Keep the config directory private and protect backups. Basic authentication over plain HTTP is not encrypted; use a trusted LAN or HTTPS reverse proxy. Do not use the default credentials on an exposed interface.
+
 ## Environment variables
 
 Environment values provide initial defaults. Settings persisted in /config take precedence on restarts.
 
 | Variable | Default | Description |
 |---|---|---|
+| PUID | 1000 | UID used to run the application and own its config files |
+| PGID | 100 | GID used to run the application and own its config files |
+| UMASK | 002 | Octal file creation mask; auth.json is always 0600 |
 | ONKYOIP | empty | Receiver IP/hostname; configure in UI if not set |
 | ONKYOPORT | 60128 | eISCP TCP port |
 | POLL_INTERVAL | 5 | Seconds between checks |
@@ -54,16 +88,16 @@ Environment values provide initial defaults. Settings persisted in /config take 
 | MENU_PROTECTION | True | Suppress writes during unrecognized front-panel displays |
 | NAME_LIMIT | 10 | Maximum visible ASCII name length |
 | WEB_PORT | 8080 | Internal HTTP port |
-| REQUIRE_AUTH | False | Enable HTTP Basic authentication |
+| REQUIRE_AUTH | True | Initial HTTP Basic authentication setting |
 | AUTH_USER | admin | Authentication user |
-| AUTH_PSWD | empty | Required nonempty password when authentication enabled |
+| AUTH_PSWD | admin | Initial password; change immediately |
 | TZ | runtime default | Log timezone |
 
-Use authentication and HTTPS via a trusted reverse proxy if necessary. Do not expose the WebUI or receiver port to the public internet.
+The entrypoint starts as root only to prepare the /config directory and OCD-owned files, then drops to the configured non-root UID/GID. It does not recursively chown unrelated files. Default file permissions are 0664 for data files with UMASK=002; auth.json is always 0600. Do not expose the WebUI or receiver port to the public internet.
 
 ## Configuration
 
-`/config/config.json` stores application settings, `inputs.json` tracks factory/original/current/last-applied names and per-input enable state, and `mappings.json` stores the customizable mappings. Back up this directory before replacing containers. The app currently supports the TX-RZ50's known renameable input codes; the WebUI does not attempt to write unsupported selectors.
+`/config/config.json` stores application settings, `inputs.json` tracks factory/original/current/last-applied names and per-input enable state, and `mappings.json` stores the customizable mappings; `auth.json` separately stores authentication credentials. Back up this directory before replacing containers. The app currently supports the TX-RZ50's known renameable input codes; the WebUI does not attempt to write unsupported selectors.
 
 ## Behavior and limitations
 
@@ -77,4 +111,5 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
+- 0.2.0 preview: persistent WebUI authentication, default admin/admin, authentication editor, PUID/PGID/UMASK runtime support, optional dedicated-IP Compose example, updated Unraid template.
 - 0.1.0 preview: eISCP rename and readback, immediate five-second polling, no-audio restoration, listening mode/codec mapping, clipped-display guard, Dracula management UI, persistent optional configuration, Docker and Unraid packaging.

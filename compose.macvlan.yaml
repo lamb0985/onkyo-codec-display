@@ -1,0 +1,35 @@
+services:
+  ocd:
+    image: lamb0985/ocd:latest
+    container_name: ocd
+    restart: unless-stopped
+    environment:
+      PUID: "1000"
+      PGID: "100"
+      UMASK: "002"
+      ONKYOIP: "192.168.1.100"
+      ONKYOPORT: "60128"
+      POLL_INTERVAL: "5"
+      DISPLAY_MODE: "LISTENING_MODE"
+      RESTORE_ON_NO_AUDIO: "True"
+      MENU_PROTECTION: "True"
+      NAME_LIMIT: "10"
+      REQUIRE_AUTH: "True"
+      AUTH_USER: "admin"
+      AUTH_PSWD: "admin"
+      TZ: "America/New_York"
+    volumes:
+      - ./config:/config
+    networks:
+      ocd_network:
+        ipv4_address: "${OCD_LAN_IP:?Set an unused LAN IP}"
+
+networks:
+  ocd_network:
+    driver: macvlan
+    driver_opts:
+      parent: "${OCD_LAN_INTERFACE:-eno1}"
+    ipam:
+      config:
+        - subnet: "${OCD_LAN_SUBNET:-192.168.1.0/24}"
+          gateway: "${OCD_LAN_GATEWAY:-192.168.1.1}"

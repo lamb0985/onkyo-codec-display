@@ -1,11 +1,11 @@
-import base64, copy, hmac, json, logging, os, queue, re, socket, struct, threading, time
+import base64, copy, hmac, json, logging, os, queue, re, socket, struct, threading, time, tempfile
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -43,17 +43,29 @@ DEFAULT_CODECS.update({"Dolby Atmos/TrueHD":"Atmos","Dolby Atmos/DD+":"Atmos","D
 def env_bool(key, default):
     return os.getenv(key, str(default)).lower() in ("true","1","yes","on")
 DEFAULT_SETTINGS = {"host": os.getenv("ONKYOIP", os.getenv("RECEIVER_IP", "")), "port": int(os.getenv("ONKYOPORT","60128")), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": os.getenv("DISPLAY_MODE","LISTENING_MODE").upper(), "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
-AUTH = env_bool("REQUIRE_AUTH", False)
-AUTH_USER = os.getenv("AUTH_USER","admin")
-AUTH_PASSWORD = os.getenv("AUTH_PSWD","")
-if AUTH and not AUTH_PASSWORD:
-    raise RuntimeError("Set AUTH_PSWD when REQUIRE_AUTH=True")
+DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
+
+def validate_auth(data,existing):
+    if not isinstance(data,dict): raise ValueError("Expected authentication settings object")
+    out={**existing,**{k:v for k,v in data.items() if k in DEFAULT_AUTH}}
+    if type(out["REQUIRE_AUTH"])!=bool: raise ValueError("REQUIRE_AUTH must be a boolean")
+    user=out["AUTH_USER"]; password=out["AUTH_PSWD"]
+    if not isinstance(user,str) or not 1<=len(user)<=128 or ":" in user or any(ord(c)<32 or ord(c)==127 for c in user):
+        raise ValueError("Invalid username; colons and control characters are not allowed")
+    if not isinstance(password,str) or not 1<=len(password)<=1024 or any(ord(c)<32 or ord(c)==127 for c in password):
+        raise ValueError("Password must contain 1–1024 characters without control characters")
+    return out
+
+def runtime_umask():
+    return int(os.getenv("UMASK","002"),8)
 
 class Store:
     def __init__(self, directory):
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.settings = self.load("config.json", DEFAULT_SETTINGS)
+        self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
+        self.save("auth.json",self.auth)
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
         self.mappings = self.load("mappings.json", {"listening_modes": DEFAULT_MODES, "audio_codecs": DEFAULT_CODECS})
         for k, v in DEFAULT_SETTINGS.items(): self.settings.setdefault(k,v)
@@ -63,8 +75,18 @@ class Store:
         return json.loads(p.read_text()) if p.exists() else copy.deepcopy(default)
     def save(self,name,value):
         with self.lock:
-            path = self.directory/name; temp = path.with_suffix(".tmp")
-            temp.write_text(json.dumps(value,indent=2)+"\n"); temp.replace(path)
+            path = self.directory/name
+            fd,tmp=tempfile.mkstemp(prefix="."+name+".",dir=self.directory)
+            try:
+                with os.fdopen(fd,"w") as file:
+                    file.write(json.dumps(value,indent=2)+"\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+                mode=0o600 if name=="auth.json" else 0o666 & ~runtime_umask()
+                os.chmod(tmp,mode)
+                os.replace(tmp,path)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
     def snapshot(self):
         with self.lock: return copy.deepcopy({"settings":self.settings,"inputs":self.inputs,"mappings":self.mappings})
 
@@ -210,7 +232,8 @@ class Manager:
             time.sleep(max(0.1,self.store.snapshot()["settings"]["interval"]-(time.monotonic()-start)))
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
-        return {"version":VERSION,**self.store.snapshot(),"status":copy.deepcopy(self.status),"logs":logs}
+        with self.store.lock: auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
+        return {"version":VERSION,**self.store.snapshot(),"status":copy.deepcopy(self.status),"logs":logs,"auth":auth}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -227,10 +250,11 @@ def validate_settings(data,existing):
 def handler(manager):
     class Handler(BaseHTTPRequestHandler):
         def authenticated(self):
-            if not AUTH: return True
-            expected="Basic "+base64.b64encode(f"{AUTH_USER}:{AUTH_PASSWORD}".encode()).decode()
-            if hmac.compare_digest(self.headers.get("Authorization",""),expected):return True
-            self.send_response(401); self.send_header("WWW-Authenticate",'Basic realm="OCD"'); self.end_headers(); return False
+            with manager.store.lock: auth=dict(manager.store.auth)
+            if not auth["REQUIRE_AUTH"]: return True
+            expected="Basic "+base64.b64encode(f'{auth["AUTH_USER"]}:{auth["AUTH_PSWD"]}'.encode()).decode()
+            if hmac.compare_digest(self.headers.get("Authorization","").encode(),expected.encode()):return True
+            self.send_response(401); self.send_header("WWW-Authenticate",'Basic realm="OCD", charset="UTF-8"'); self.send_header("Cache-Control","no-store"); self.end_headers(); return False
         def respond(self,status,data,mime="application/json"):
             body=json.dumps(data).encode() if mime=="application/json" else data
             self.send_response(status); self.send_header("Content-Type",mime); self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -254,7 +278,11 @@ def handler(manager):
                 data=json.loads(self.rfile.read(length)); path=urlsplit(self.path).path; store=manager.store
                 if not isinstance(data,dict):raise ValueError("Expected object")
                 with store.lock:
-                    if path=="/api/settings":
+                    if path=="/api/auth":
+                        updated=validate_auth(data,store.auth)
+                        store.save("auth.json",updated);store.auth=updated
+                        manager.log("WebUI authentication settings updated")
+                    elif path=="/api/settings":
                         new=validate_settings(data,store.settings)
                         if new["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Receiver already has saved input names; use a separate configuration for a different receiver")
                         store.settings=new;store.save("config.json",store.settings);manager.identity=None

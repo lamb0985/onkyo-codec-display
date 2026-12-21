@@ -15,6 +15,29 @@ jobs:
           python-version: '3.13'
       - run: python -m unittest discover -s tests -v
       - run: node --check web/app.js
+      - name: Docker permissions and authentication smoke test
+        run: |
+          set -euo pipefail
+          docker build -t ocd-smoke .
+          docker run -d --name ocd-smoke -p 127.0.0.1:18080:8080 -e PUID=1234 -e PGID=123 -e UMASK=027 ocd-smoke
+          trap 'docker logs ocd-smoke; docker rm -f ocd-smoke' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS -u admin:admin http://127.0.0.1:18080/api/state >/dev/null; then break; fi
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/state)" = 401
+          curl -fsS -u admin:admin http://127.0.0.1:18080/api/state >/dev/null
+          docker exec ocd-smoke sh -c 'grep "^Uid:" /proc/1/status | grep -q 1234 && grep "^Gid:" /proc/1/status | grep -q 123'
+          test "$(docker exec ocd-smoke stat -c '%u:%g:%a' /config/auth.json)" = 1234:123:600
+          test "$(docker exec ocd-smoke stat -c '%u:%g:%a' /config/config.json)" = 1234:123:640
+          curl -fsS -u admin:admin -H 'Content-Type: application/json' -d '{"AUTH_PSWD":"smoke-test-new-password"}' http://127.0.0.1:18080/api/auth >/dev/null
+          docker restart ocd-smoke
+          for attempt in {1..30}; do
+            if curl -fsS -u admin:smoke-test-new-password http://127.0.0.1:18080/api/state >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS -u admin:smoke-test-new-password http://127.0.0.1:18080/api/state >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin http://127.0.0.1:18080/api/state)" = 401
   publish:
     needs: test
     runs-on: ubuntu-latest

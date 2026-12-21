@@ -1,0 +1,57 @@
+import base64
+import json
+import stat
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from app import Store,Manager,handler,validate_auth
+from entrypoint import runtime_config
+
+class AuthTest(unittest.TestCase):
+    def test_runtime(self):
+        self.assertEqual(runtime_config({}),(1000,100,0o002))
+        self.assertEqual(runtime_config({"PUID":"123","PGID":"456","UMASK":"027"}),(123,456,0o027))
+        for env in ({"PUID":"0"},{"PGID":"-1"},{"UMASK":"888"},{"UMASK":"1000"}):
+            with self.assertRaises(ValueError):runtime_config(env)
+    def test_auth_validation(self):
+        base={"REQUIRE_AUTH":True,"AUTH_USER":"admin","AUTH_PSWD":"admin"}
+        for value in ({"AUTH_USER":"x:y"},{"AUTH_PSWD":""},{"REQUIRE_AUTH":"true"}):
+            with self.assertRaises(ValueError):validate_auth(value,base)
+    def test_api_auth_persistence_and_redaction(self):
+        with TemporaryDirectory() as temp:
+            with patch("app.DEFAULT_AUTH",{"REQUIRE_AUTH":True,"AUTH_USER":"admin","AUTH_PSWD":"admin"}):
+                store=Store(Path(temp));self.assertEqual(stat.S_IMODE((Path(temp)/"auth.json").stat().st_mode),0o600)
+                manager=Manager(store);server=ThreadingHTTPServer(("127.0.0.1",0),handler(manager))
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                base=f"http://127.0.0.1:{server.server_port}"
+                def call(path,credentials=None,data=None):
+                    headers={}
+                    if credentials:headers["Authorization"]="Basic "+base64.b64encode(credentials.encode()).decode()
+                    body=None
+                    if data is not None:headers["Content-Type"]="application/json";body=json.dumps(data).encode()
+                    with urllib.request.urlopen(urllib.request.Request(base+path,headers=headers,data=body),timeout=2) as r:return json.load(r)
+                try:
+                    with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state")
+                    self.assertEqual(error.exception.code,401)
+                    status=call("/api/state","admin:admin")
+                    self.assertEqual(status["auth"],{"REQUIRE_AUTH":True,"AUTH_USER":"admin"})
+                    self.assertNotIn("AUTH_PSWD",json.dumps(status))
+                    self.assertNotIn("auth",call("/api/export","admin:admin"))
+                    self.assertTrue(call("/api/auth","admin:admin",{"AUTH_USER":"newuser","AUTH_PSWD":"newpassword"})["ok"])
+                    with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
+                    self.assertEqual(error.exception.code,401)
+                    self.assertEqual(call("/api/state","newuser:newpassword")["auth"]["AUTH_USER"],"newuser")
+                    self.assertNotIn("newpassword",json.dumps(call("/api/state","newuser:newpassword")))
+                    self.assertEqual(Store(Path(temp)).auth["AUTH_PSWD"],"newpassword")
+                    self.assertTrue(call("/api/auth","newuser:newpassword",{"REQUIRE_AUTH":False})["ok"])
+                    self.assertFalse(call("/api/state")["auth"]["REQUIRE_AUTH"])
+                    self.assertEqual(stat.S_IMODE((Path(temp)/"auth.json").stat().st_mode),0o600)
+                finally:
+                    server.shutdown();server.server_close();thread.join()
+
+if __name__=="__main__":unittest.main()
