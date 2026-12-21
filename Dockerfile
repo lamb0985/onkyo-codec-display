@@ -1,0 +1,8 @@
+FROM python:3.13-alpine
+WORKDIR /app
+COPY app.py .
+COPY web/ web/
+ENV PYTHONUNBUFFERED=1 WEB_PORT=8080 CONFIG_DIR=/config
+EXPOSE 8080
+LABEL org.opencontainers.image.title="OCD" org.opencontainers.image.description="Onkyo Codec Display Manager" org.opencontainers.image.source="https://github.com/lamb0985/onkyo-codec-display"
+CMD ["python","-u","app.py"]
