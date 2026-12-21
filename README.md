@@ -39,7 +39,7 @@ Replace the example address with your receiver's address. To use a different hos
 
 Use [compose.macvlan.yaml](compose.macvlan.yaml) instead of the bridge Compose file when OCD must have a distinct LAN IP, such as when Home Assistant and OCD share a host and their receiver connections interfere.
 
-Set the Compose interpolation variables: `OCD_LAN_IP` (required, unused IP outside the DHCP allocation range), `OCD_LAN_INTERFACE` (default eno1), `OCD_LAN_SUBNET` (default 192.168.1.0/24), and `OCD_LAN_GATEWAY` (default 192.168.1.1). Adapt network values to your environment and do not deploy both Compose files at once.
+Edit the network settings directly in the Compose file: `ONKYO_IP` (example 192.168.1.95), `ipv4_address` (example 192.168.1.96; choose an unused IP outside the DHCP allocation range), `parent` (example eno1), `subnet` (example 192.168.1.0/24), and `gateway` (example 192.168.1.1). Adapt these example values to your environment and do not deploy both Compose files at once. No separate environment substitutions are required.
 
 Macvlan requires a supported Linux host and LAN interface. The container uses its own address and WEBUI_PORT (8080 by default; set WEBUI_PORT to another port if desired), so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
 

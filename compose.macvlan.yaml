@@ -7,7 +7,7 @@ services:
       PUID: "1000"
       PGID: "100"
       UMASK: "002"
-      ONKYO_IP: "192.168.1.100"
+      ONKYO_IP: "192.168.1.95"
       WEBUI_PORT: "8080"
       POLL_INTERVAL: "5"
       DISPLAY_MODE: "LISTENING_MODE"
@@ -22,14 +22,14 @@ services:
       - ./config:/config
     networks:
       ocd_network:
-        ipv4_address: "${OCD_LAN_IP:?Set an unused LAN IP}"
+        ipv4_address: 192.168.1.96
 
 networks:
   ocd_network:
     driver: macvlan
     driver_opts:
-      parent: "${OCD_LAN_INTERFACE:-eno1}"
+      parent: eno1
     ipam:
       config:
-        - subnet: "${OCD_LAN_SUBNET:-192.168.1.0/24}"
-          gateway: "${OCD_LAN_GATEWAY:-192.168.1.1}"
+        - subnet: 192.168.1.0/24
+          gateway: 192.168.1.1
