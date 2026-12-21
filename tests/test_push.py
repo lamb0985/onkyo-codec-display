@@ -105,6 +105,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 avr.menu="1.I/O Assign";avr.push(avr.display())
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
+                self.assertIn("1.I/O Assign",m.status["message"])
                 before=len(avr.commands)
                 avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,7.1 ch,"
                 avr.push(avr.audio)
@@ -114,7 +115,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.name=="Direct",timeout=2),"menu exit must rename immediately")
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 self.assertEqual(avr.connections,1)
-                self.assertTrue(any(x.startswith("sNMCSL") for x in avr.commands))
+                self.assertEqual([x for x in avr.commands if x.startswith("sNMCSL")],["sNMCSLBD NMStereo","sNMCSLBD NMDirect"])
                 with s.lock:
                     s.settings["paused"]=True;m.stop_communication()
                 self.assertTrue(wait_for(lambda:avr.conn is None))

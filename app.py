@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 NO_AUDIO_GRACE = 10
@@ -161,7 +161,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "add_padding": True}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -184,6 +184,7 @@ class Store:
         self.lock = threading.RLock()
         self.settings = self.load("config.json", DEFAULT_SETTINGS)
         self.settings.pop("interval",None)  # obsolete settling delay
+        self.settings.pop("add_padding",None)  # names are always unpadded
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
@@ -293,10 +294,9 @@ class Receiver:
         selector=SELECTORS[id][0]; prefix="sNMCSL"+selector+"NM"
         return self.send("sNMCQSTNSL"+selector,prefix)[len(prefix):]
     def display(self): return bytes.fromhex(self.send("FLDQSTN")[3:]).decode("utf-8","replace").strip()
-    def rename(self,id,target,field,pad=True):
+    def rename(self,id,target):
         target=valid_label(target)
-        if len(field)<len(target): raise ValueError("Unsupported input name field")
-        self.send("sNMCSL"+SELECTORS[id][0]+"NM"+(target.ljust(len(field)) if pad else target),write=True)
+        self.send("sNMCSL"+SELECTORS[id][0]+"NM"+target,write=True)
         if self.name(id).strip()!=target: raise RuntimeError("Name write could not be verified")
 
 class ReceiverEventPending(Exception):
@@ -373,10 +373,10 @@ class PushReceiver(Receiver):
         if message is not None: self.remember(message,notify=True)
         return message is not None
 
-    def rename(self,id,target,field,pad=True):
+    def rename(self,id,target):
         if self.events: raise ReceiverEventPending("Receiver activity arrived before rename")
         self.verifying_write=True
-        try: super().rename(id,target,field,pad)
+        try: super().rename(id,target)
         finally: self.verifying_write=False
 
     def send(self,command,expected=None,write=False):
@@ -463,7 +463,7 @@ class Manager:
             if settings["menu_protection"] and inputs.get(self.status.get("active"),{}).get("current_name"):
                 if not self.pushed_display_normal(display,settings,inputs):
                     self.menu_busy=True; self.event_due=None; self.reset_observation()
-                    self.note("Menu protection: pushed display busy; waiting for receiver update","menu_protection")
+                    self.note(f"Menu protection: pushed display busy ({display!r}); waiting for receiver update","menu_protection")
                     return
                 was_busy=self.menu_busy; self.menu_busy=False
                 if was_busy and self.transport: self.transport.values.pop("IFA",None)
@@ -538,12 +538,12 @@ class Manager:
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
-    def update_name(self,r,id,target,settings,active,pad=True,expected=None,generation=None):
+    def update_name(self,r,id,target,settings,active,expected=None,generation=None):
         if isinstance(r,PushReceiver) and settings["menu_protection"]:
             live_display=r.display()
             if not self.pushed_display_normal(live_display,settings,self.store.snapshot()["inputs"]):
                 self.menu_busy=True; self.reset_observation()
-                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return False
+                self.note(f"Menu protection: display busy ({live_display!r}); waiting for receiver update","menu_protection"); return False
         field=r.name(id); current=field.strip()
         with self.store.lock:
             item=self.store.inputs[id]
@@ -562,14 +562,13 @@ class Manager:
             if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
                 if not normal_display(display,active_name,settings["display_width"]):
                     self.menu_busy=True
-                    self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection")
+                    self.reset_observation(); self.note(f"Menu protection: display busy ({display!r}); renaming suspended","menu_protection")
                 else:
                     self.reset_observation(); self.note("Display changed; waiting for stability","settling")
                 return False
         with self.store.lock:
             if generation is not None and generation!=self.control_generation: return False
-            if pad: r.rename(id,target,field)
-            else: r.rename(id,target,field,pad=False)
+            r.rename(id,target)
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
         if isinstance(r,PushReceiver) and active==id:
             # If the receiver does not push its own rename display, the old
@@ -617,7 +616,7 @@ class Manager:
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
                 self.status["display"]=first_display
                 self.menu_busy=True; self.reset_observation()
-                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return
+                self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
         if pushed and settings["menu_protection"]:
             self.status["active"]=active
@@ -630,7 +629,7 @@ class Manager:
                     self.store.inputs[active]["current_name"]=observed_current
                     self.store.save("inputs.json",self.store.inputs)
                 self.menu_busy=True; self.reset_observation()
-                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return
+                self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try: self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
@@ -654,7 +653,7 @@ class Manager:
         display=self.status["display"]
         expected=(key,display)
         if settings["menu_protection"] and not normal_display(display,current,settings["display_width"]):
-            self.menu_busy=True; self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return
+            self.menu_busy=True; self.reset_observation(); self.note(f"Menu protection: display busy ({display!r}); renaming suspended","menu_protection"); return
         self.menu_busy=False
         if pushed and item.get("current_name")!=current:
             with self.store.lock:
@@ -682,7 +681,7 @@ class Manager:
             direct=(preview["id"]==active and not settings["paused"] and item["enabled"] and target is not None and not pending)
             try:
                 label=valid_label(target,settings["name_limit"]) if direct else preview["previous"]
-                if not self.update_name(r,preview["id"],label,settings,active,pad=settings["add_padding"] if direct else True,expected=expected,generation=generation): return
+                if not self.update_name(r,preview["id"],label,settings,active,expected=expected,generation=generation): return
             except Exception as e:
                 self.log("Test cleanup failed: "+str(e)); self.reset_observation(); return
             with self.store.lock:
@@ -699,7 +698,7 @@ class Manager:
                 with self.store.lock:
                     if generation!=self.control_generation: return
                     self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS,"manual_while_paused":settings["paused"]}
-                ok=self.update_name(r,id,pending["name"],settings,active,pad=pending.get("add_padding",settings["add_padding"]),expected=expected,generation=generation)
+                ok=self.update_name(r,id,pending["name"],settings,active,expected=expected,generation=generation)
                 if not ok:
                     with self.store.lock:
                         if self.preview: self.preview["until"]=0
@@ -747,7 +746,7 @@ class Manager:
         label=valid_label(target,settings["name_limit"])
         if pushed and current==label:
             self.note("Monitoring","monitoring"); return
-        updated=self.update_name(r,active,label,settings,active,pad=settings["add_padding"] or target==item["original_name"],expected=expected,generation=generation)
+        updated=self.update_name(r,active,label,settings,active,expected=expected,generation=generation)
         if updated: self.note("Monitoring","monitoring")
     def run(self,stop_event=None):
         # No scheduled receiver polling. Socket receive timeouts are local
@@ -851,10 +850,11 @@ def validate_settings(data,existing):
     if not isinstance(result["host"],str) or len(result["host"])>253 or any(c.isspace() for c in result["host"]): raise ValueError("Invalid receiver host")
     if type(result["port"])!=int or not 1<=result["port"]<=65535: raise ValueError("Invalid receiver port")
     result.pop("interval",None)  # ignore old configuration and backups
+    result.pop("add_padding",None)
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
-    for key in ("restore_no_audio","menu_protection","paused","add_padding"):
+    for key in ("restore_no_audio","menu_protection","paused"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
@@ -918,7 +918,6 @@ def handler(manager):
                         else:store.mappings[kind][name]=valid_label(data["label"],store.settings["name_limit"])
                         store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/mappings-bulk":
-                        if type(data.get("add_padding")) is not bool: raise ValueError("Invalid padding option")
                         updated=copy.deepcopy(store.mappings)
                         changes_by_kind=data.get("changes",{})
                         if not isinstance(changes_by_kind,dict): raise ValueError("Invalid mapping changes")
@@ -928,9 +927,8 @@ def handler(manager):
                                 if name not in updated[kind]: raise ValueError("Mapping no longer exists: "+name)
                                 if kind=="listening_modes" and pure_audio(name): raise ValueError("Pure Audio turns off the display")
                                 updated[kind][name]=valid_label(label,store.settings["name_limit"])
-                        settings={**store.settings,"add_padding":data["add_padding"]}
                         store.save("mappings.json",updated);store.mappings=updated
-                        store.save("config.json",settings);store.settings=settings;manager.control_generation+=1
+                        manager.control_generation+=1
                     elif path=="/api/default-mappings":
                         store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
                         store.save("mappings.json",store.mappings);manager.control_generation+=1
@@ -962,7 +960,7 @@ def handler(manager):
                         if action not in ("restore","test") or (id not in ("all","active") and id not in SELECTORS) or (id=="all" and action!="restore") or (id=="active" and action!="test"):raise ValueError("Invalid action")
                         if action=="test":
                             data["name"]=valid_label(data["name"],store.settings["name_limit"])
-                            if "add_padding" in data and type(data["add_padding"]) is not bool: raise ValueError("Invalid padding option")
+                            data.pop("add_padding",None)  # ignore requests from older WebUI
                             if id=="active":
                                 if not manager.status["connected"] or manager.status["active"] not in SELECTORS: raise ValueError("No supported active input")
                                 if pure_audio(manager.status["listening_mode"]): raise ValueError("Pure Audio turns off the display")

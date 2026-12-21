@@ -32,7 +32,7 @@ class TestOCD(unittest.TestCase):
             old["listening_modes"]["Game-RPG"]="G- RPG"
             del old["audio_codecs"]["AAC"]
             (d/"mappings.json").write_text(json.dumps(old))
-            (d/"config.json").write_text(json.dumps({"mapping_schema":2,"priority":"CODEC"}))
+            (d/"config.json").write_text(json.dumps({"mapping_schema":2,"priority":"CODEC","add_padding":True}))
             s=Store(d)
             self.assertEqual(s.mappings["listening_modes"]["Dolby Surround"],"Surround")
             self.assertEqual(s.mappings["listening_modes"]["DTS"],"Custom")
@@ -40,7 +40,7 @@ class TestOCD(unittest.TestCase):
             self.assertNotIn("Pure Audio",s.mappings["listening_modes"])
             self.assertNotIn("AAC",s.mappings["audio_codecs"])
             self.assertEqual(s.settings["priority"],"CODEC")
-            self.assertTrue(s.settings["add_padding"])
+            self.assertNotIn("add_padding",s.settings)
             self.assertEqual(json.loads((d/"mappings-pre-0.2.4.json").read_text()),old)
             self.assertEqual(Store(d).mappings,s.mappings)
     def test_pure_audio_no_rename(self):
@@ -56,7 +56,7 @@ class TestOCD(unittest.TestCase):
     def test_unpadded_write(self):
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
-            r.rename("10","Atmos","Volume       ",pad=False)
+            r.rename("10","Atmos")
             send.assert_called_once_with("sNMCSLBD NMAtmos",write=True)
     def test_no_audio(self):
         self.assertIsNone(desired_label("IFA,,,,Dolby Atmos,5.1.4 ch,",self.maps,"LISTENING_MODE"))
@@ -74,7 +74,7 @@ class TestOCD(unittest.TestCase):
             with self.assertRaises(ValueError):valid_label(invalid)
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send:
-            with self.assertRaises(ValueError):r.rename("10","\x12\x13 Atmos","Dolby Surr   ")
+            with self.assertRaises(ValueError):r.rename("10","\x12\x13 Atmos")
             send.assert_not_called()
     def test_canonical_modes_and_strict_matching(self):
         self.assertEqual(len(DEFAULT_MODES),40)
@@ -109,20 +109,21 @@ class TestOCD(unittest.TestCase):
             m=Manager(s);r=MagicMock()
             r.name.return_value="\x12\x13 Atmos     ";r.display.return_value="\x12\x13 Atmos -32.0";r.send.return_value="SLI10"
             m.repair_glyph_names(r,s.settings,"10")
-            r.rename.assert_called_once_with("10","DD Atmos","\x12\x13 Atmos     ")
+            r.rename.assert_called_once_with("10","DD Atmos")
     def test_store(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.inputs["10"]["original_name"]="Volume";s.save("inputs.json",s.inputs)
             self.assertEqual(Store(Path(td)).inputs["10"]["original_name"],"Volume")
     def test_setting_validation(self):
         self.assertNotIn("interval",validate_settings({"interval":300},DEFAULT_SETTINGS))
+        self.assertNotIn("add_padding",validate_settings({"add_padding":True},dict(DEFAULT_SETTINGS,add_padding=True)))
         self.assertNotIn("interval",validate_settings({},dict(DEFAULT_SETTINGS,interval=300)))
         with self.assertRaises(ValueError):validate_settings({"port":0},DEFAULT_SETTINGS)
-    def test_write_wire_padding(self):
+    def test_write_wire_strips_trailing_spaces(self):
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
-            r.rename("10","Atmos","Volume       ")
-            send.assert_called_once_with("sNMCSLBD NMAtmos        ",write=True)
+            r.rename("10","Atmos   ")
+            send.assert_called_once_with("sNMCSLBD NMAtmos",write=True)
     def test_stable_rename_and_restore_delay(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.settings["host"]="test";s.inputs["10"]["original_name"]="Volume"
@@ -132,13 +133,13 @@ class TestOCD(unittest.TestCase):
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0):
                 m.poll();r.rename.assert_not_called()
                 m.poll()
-            r.rename.assert_called_once_with("10","DD Atmos","Volume       ")
+            r.rename.assert_called_once_with("10","DD Atmos")
             r.reset_mock();r.name.return_value="DD Atmos     ";r.display.return_value="DD Atmos -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFA,,,,Dolby Atmos,5.1.4 ch,"
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=5) as clock:
                 m.poll();clock.return_value=10;m.poll();r.rename.assert_not_called()
                 clock.return_value=15;m.poll()
-            r.rename.assert_called_once_with("10","Volume","DD Atmos     ")
+            r.rename.assert_called_once_with("10","Volume")
 
     def receiver_fixture(self,td):
         s=Store(Path(td)); s.settings["host"]="test"; s.inputs["10"]["original_name"]="Volume"
@@ -148,7 +149,7 @@ class TestOCD(unittest.TestCase):
         r.name.side_effect=lambda id:data["name"].ljust(13)
         r.display.side_effect=lambda:data["display"] if data["display"] is not None else data["name"].ljust(9)+"-32.0"
         r.send.side_effect=lambda cmd:"SLI10" if cmd=="SLIQSTN" else data["audio"]
-        r.rename.side_effect=lambda id,label,field,**kw:data.update(name=label)
+        r.rename.side_effect=lambda id,label:data.update(name=label)
         return s,m,r,data
 
     def test_menu_and_mode_switch_debounce(self):
@@ -163,7 +164,7 @@ class TestOCD(unittest.TestCase):
                 data["audio"]="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,5.1.4 ch,";m.poll()
                 r.rename.assert_not_called()
                 m.poll()
-                r.rename.assert_called_once_with("10","Direct","Volume       ")
+                r.rename.assert_called_once_with("10","Direct")
 
     def test_final_display_and_audio_guard(self):
         for changed in ("display","audio"):

@@ -64,16 +64,16 @@ class AuthTest(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         call("/api/mappings","admin:admin",{"kind":"listening_modes","name":"Dolby Atmos","label":"\x12\x13 Atmos"})
                     self.assertEqual(error.exception.code,400)
-                    self.assertTrue(call("/api/mappings-bulk","admin:admin",{"changes":{"listening_modes":{"Stereo":"Stereo   "},"audio_codecs":{"PCM":"PCM test"}},"add_padding":False})["ok"])
+                    self.assertTrue(call("/api/mappings-bulk","admin:admin",{"changes":{"listening_modes":{"Stereo":"Stereo   "},"audio_codecs":{"PCM":"PCM test"}}})["ok"])
                     self.assertEqual(Store(Path(temp)).mappings["audio_codecs"]["PCM"],"PCM test")
-                    self.assertFalse(Store(Path(temp)).settings["add_padding"])
+                    self.assertNotIn("add_padding",Store(Path(temp)).settings)
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         call("/api/mappings-bulk","admin:admin",{"changes":{"listening_modes":{"Stereo":"New"},"audio_codecs":{"PCM":"12345678901"}},"add_padding":True})
                     self.assertEqual(error.exception.code,400)
                     self.assertEqual(store.mappings["listening_modes"]["Stereo"],"Stereo")
-                    self.assertFalse(store.settings["add_padding"])
+                    self.assertNotIn("add_padding",store.settings)
                     manager.status.update(connected=True,active="10",listening_mode="Stereo")
-                    self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"Test","add_padding":False})["ok"])
+                    self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"Test"})["ok"])
                     queued=manager.pending_test
                     self.assertEqual(queued["id"],"10")
                     self.assertEqual(queued["name"],"Test")

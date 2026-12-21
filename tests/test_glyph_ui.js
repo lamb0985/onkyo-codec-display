@@ -22,7 +22,9 @@ assert(mappingView.indexOf("<th>Factory Name</th>") < mappingView.indexOf("<th>C
 assert(mappingView.indexOf("<th>Custom Name</th>") < mappingView.indexOf("<th>Characters</th>"));
 assert(mappingView.indexOf('test-map') < mappingView.indexOf('save-map'));
 assert(mappingView.indexOf('save-map') < mappingView.indexOf('delete-map'));
-assert(mappingView.indexOf('Add Padding to Names</label>') < mappingView.indexOf('Save All Changes</button>'));
+assert(!source.includes('Add Padding to Names'));
+assert(!source.includes('add_padding'));
+assert(mappingView.includes('Save All Changes</button>'));
 assert(mappingView.includes('Restore Defaults</button>'));
 console.log("PASS: mapping controls and cross-category drafts");
 
