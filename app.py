@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 NO_AUDIO_GRACE = 10
@@ -661,13 +661,17 @@ class Manager:
                 saved["current_name"]=current
                 if saved["original_name"] is None: saved["original_name"]=safe_legacy_label(current,convert_marker=False)
                 self.store.save("inputs.json",self.store.inputs)
+        # A normal pushed display plus the live input/audio/display guard
+        # below is sufficient for automatic naming. Do not require a second
+        # pass over the same cached values, especially after a menu closes.
+        immediate=pushed and pending is None and preview is None and self.actions.empty()
         stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
         if target is None:
             if self.no_audio_since is None: self.no_audio_since=(active,now)
             elif self.no_audio_since[0]!=active: self.no_audio_since=(active,now)
         else: self.no_audio_since=None
-        if not stable:
+        if not stable and not immediate:
             self.note("Waiting for two stable receiver readings","settling"); return
 
         # Manual previews never change the persistent pause setting.
@@ -714,7 +718,8 @@ class Manager:
             self.note("Testing name; automatic monitoring resumes automatically","testing"); return
 
         if not settings["paused"]: self.repair_glyph_names(r,settings,active,expected=expected,generation=generation)
-        if self.stable_reads<2: return
+        if self.stable_reads==0 or (not immediate and self.stable_reads<2):
+            self.note("Receiver name changed; rechecking current state","settling"); return
         # Restore requests are explicit. Process one changed input per safe poll;
         # after a rename, the receiver must settle again before the next write.
         if not self.actions.empty():
