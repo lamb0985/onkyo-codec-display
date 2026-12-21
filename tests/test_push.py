@@ -85,7 +85,7 @@ class TestPush(unittest.TestCase):
     def test_persistent_session_idle_menu_resume_and_pause(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=.1)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300)
             s.inputs["10"].update(original_name="BD/DVD",current_name="DD Atmos")
             m=Manager(s); stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
@@ -98,6 +98,11 @@ class TestPush(unittest.TestCase):
                 avr.push("MVL25")
                 time.sleep(.4)
                 self.assertEqual(len(avr.commands),count,"volume update should not trigger queries")
+                # A legacy five-minute interval must not delay an audio push.
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo",timeout=2),"audio push must rename immediately")
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 avr.menu="1.I/O Assign";avr.push(avr.display())
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
                 before=len(avr.commands)
@@ -106,7 +111,7 @@ class TestPush(unittest.TestCase):
                 time.sleep(.6)
                 self.assertEqual(len(avr.commands),before,"menu protection should send zero commands")
                 avr.menu=None;avr.push(avr.display())
-                self.assertTrue(wait_for(lambda:avr.name=="Direct"))
+                self.assertTrue(wait_for(lambda:avr.name=="Direct",timeout=2),"menu exit must rename immediately")
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 self.assertEqual(avr.connections,1)
                 self.assertTrue(any(x.startswith("sNMCSL") for x in avr.commands))
@@ -130,7 +135,7 @@ class TestPush(unittest.TestCase):
     def test_initial_pause_never_connects(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=.1,paused=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300,paused=True)
             m=Manager(s);stop=threading.Event()
             t=threading.Thread(target=m.run,args=(stop,),daemon=True);t.start()
             try:

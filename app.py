@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 NO_AUDIO_GRACE = 10
@@ -161,7 +161,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "interval": float(os.getenv("POLL_INTERVAL","5")), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "add_padding": True}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "add_padding": True}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -183,6 +183,7 @@ class Store:
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.settings = self.load("config.json", DEFAULT_SETTINGS)
+        self.settings.pop("interval",None)  # obsolete settling delay
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
@@ -370,6 +371,7 @@ class PushReceiver(Receiver):
     def receive(self,timeout=0.25):
         message=self.read_message(timeout)
         if message is not None: self.remember(message,notify=True)
+        return message is not None
 
     def rename(self,id,target,field,pad=True):
         if self.events: raise ReceiverEventPending("Receiver activity arrived before rename")
@@ -433,8 +435,8 @@ class Manager:
         return self.pending_test is not None or not self.actions.empty() or (
             self.preview is not None and self.preview.get("manual_while_paused",False))
 
-    def schedule_event(self,now,interval,*,fresh=True):
-        self.event_due=now+interval
+    def schedule_event(self,now,*,fresh=True):
+        self.event_due=now
         if fresh: self.event_budget=3
 
     def pushed_display_normal(self,display,settings,inputs):
@@ -447,7 +449,6 @@ class Manager:
 
     def handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
-        interval=settings["interval"]
         if code=="SLI":
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
@@ -467,7 +468,7 @@ class Manager:
                 was_busy=self.menu_busy; self.menu_busy=False
                 if was_busy and self.transport: self.transport.values.pop("IFA",None)
                 if not was_busy:
-                    if self.event_due is not None: self.schedule_event(now,interval,fresh=False)
+                    if self.event_due is not None: self.schedule_event(now,fresh=False)
                     return
         elif code=="PWR":
             self.power_off=value=="00"
@@ -484,11 +485,11 @@ class Manager:
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
         if self.menu_busy or self.power_off: return
         if code in ("SLI","IFA","IFV","LMD","PWR","FLD"):
-            self.reset_observation(); self.schedule_event(now,interval)
+            self.reset_observation(); self.schedule_event(now)
         elif code in ("MVL","AMT","DIF","OSD") and self.event_due is not None:
             # Defer already-pending work during remote operation. Volume-only
             # changes must not trigger a new audio interrogation.
-            self.reset_observation(); self.schedule_event(now,interval,fresh=False)
+            self.reset_observation(); self.schedule_event(now,fresh=False)
 
     def follow_up(self,now,settings):
         """Bounded settling/preview/restore checks, never periodic polling."""
@@ -498,15 +499,15 @@ class Manager:
             self.event_due=self.preview["until"]
             self.event_budget=3
         elif self.no_audio_since is not None and operation=="settling" and self.event_budget>0:
-            self.event_due=max(now+settings["interval"],self.no_audio_since[1]+NO_AUDIO_GRACE)
+            self.event_due=max(now,self.no_audio_since[1]+NO_AUDIO_GRACE)
         elif (operation=="settling" or self.preview is not None or self.pending_test is not None or not self.actions.empty()) and self.event_budget>0:
-            self.event_due=now+settings["interval"]
+            self.event_due=now
         elif operation=="monitoring":
             self.note("Monitoring receiver-pushed updates","monitoring")
 
     def queue_test(self,action):
         # Caller holds store.lock. Latest test replaces an unexecuted test.
-        self.pending_test={**action,"expires":time.monotonic()+max(TEST_WAIT_SECONDS,3*self.store.settings["interval"])}
+        self.pending_test={**action,"expires":time.monotonic()+TEST_WAIT_SECONDS}
         self.control_generation+=1
         self.note("Test queued; waiting for a stable receiver display","testing")
     def audio_key(self,active,audio):
@@ -790,15 +791,21 @@ class Manager:
                     self.status["active"]=None
                     self.menu_busy=False; self.power_off=False; self.reset_observation()
                     self.note("Connected; listening for receiver-pushed updates","waiting")
-                    self.schedule_event(now,settings["interval"])
+                    self.schedule_event(now)
                     seen_generation=generation
                 # A user-requested save/resume/test triggers one new evaluation,
                 # but never bypasses known menu protection.
                 if generation!=seen_generation:
                     seen_generation=generation
                     if not self.menu_busy and not self.power_off:
-                        self.reset_observation(); self.schedule_event(now,settings["interval"])
-                transport.receive(0.25)
+                        self.reset_observation(); self.schedule_event(now)
+                # Wake on an incoming frame or the next genuinely required
+                # deadline. Drain queued frames before acting on audio so a
+                # busy-display event in the same burst takes precedence.
+                timeout=0.25 if self.event_due is None else max(0.001,min(0.25,self.event_due-time.monotonic()))
+                if transport.receive(timeout):
+                    for _ in range(63):
+                        if not transport.receive(0.001): break
                 while transport.events:
                     message=transport.events.popleft()
                     # Use current stored input names after a verified rename.
@@ -816,7 +823,7 @@ class Manager:
                         self.follow_up(time.monotonic(),settings)
             except ReceiverEventPending:
                 self.reset_observation()
-                self.schedule_event(time.monotonic(),settings["interval"],fresh=False)
+                self.schedule_event(time.monotonic(),fresh=False)
                 self.note("Receiver activity; waiting for stability","settling")
             except Exception as e:
                 if transport: transport.close()
@@ -827,7 +834,7 @@ class Manager:
                 self.status["connected"]=False
                 if paused: self.note("Paused; receiver connection closed","paused")
                 else: self.note("Receiver communication: "+str(e),"disconnected")
-                retry_at=time.monotonic()+max(5,settings["interval"])
+                retry_at=time.monotonic()+5
         if self.transport: self.transport.close(); self.transport=None
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
@@ -843,7 +850,7 @@ def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
     if not isinstance(result["host"],str) or len(result["host"])>253 or any(c.isspace() for c in result["host"]): raise ValueError("Invalid receiver host")
     if type(result["port"])!=int or not 1<=result["port"]<=65535: raise ValueError("Invalid receiver port")
-    if type(result["interval"]) not in (int,float) or not 1<=result["interval"]<=300: raise ValueError("Polling interval: 1–300 seconds")
+    result.pop("interval",None)  # ignore old configuration and backups
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")

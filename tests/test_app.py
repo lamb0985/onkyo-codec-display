@@ -115,8 +115,9 @@ class TestOCD(unittest.TestCase):
             s=Store(Path(td));s.inputs["10"]["original_name"]="Volume";s.save("inputs.json",s.inputs)
             self.assertEqual(Store(Path(td)).inputs["10"]["original_name"],"Volume")
     def test_setting_validation(self):
-        with self.assertRaises(ValueError):validate_settings({"interval":0},DEFAULT_SETTINGS)
-        self.assertEqual(validate_settings({"interval":5},DEFAULT_SETTINGS)["interval"],5)
+        self.assertNotIn("interval",validate_settings({"interval":300},DEFAULT_SETTINGS))
+        self.assertNotIn("interval",validate_settings({},dict(DEFAULT_SETTINGS,interval=300)))
+        with self.assertRaises(ValueError):validate_settings({"port":0},DEFAULT_SETTINGS)
     def test_write_wire_padding(self):
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):

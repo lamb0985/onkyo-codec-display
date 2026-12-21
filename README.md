@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.6.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.7.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -24,7 +24,6 @@ services:
       UMASK: "002"
       ONKYO_IP: "192.168.1.100"
       WEBUI_PORT: "8080"
-      POLL_INTERVAL: "5"
       REQUIRE_AUTH: "True"
       AUTH_USER: "admin"
       AUTH_PSWD: "admin"
@@ -47,7 +46,7 @@ Macvlan requires a supported Linux host and LAN interface. The container uses it
 - Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
 - Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Use printable ASCII only; Dolby labels use DD, e.g. DD Atmos.
-- Settings: receiver IP and port, receiver settle delay, priority, display width and name limit, restoration, menu protection, pause/resume.
+- Settings: receiver IP and port, priority, display width and name limit, restoration, menu protection, pause/resume.
 - Live Logs: filter, copy or download recent application logs.
 - Audio Mappings includes documented factory labels, row Test/Save/Delete, Save All Changes across both categories, and a persistent padding checkbox. Test uses the active input for a 10-second temporary preview without changing the saved pause setting. Press Resume to cancel a queued or running test; cleanup waits for a safe receiver display. Restore Defaults replaces the mapping tables. AAC is retained as requested, but its exact eISCP input-format label is unverified. Factory labels are from [Onkyo TX-RZ50 listening modes](https://support.onkyousa.com/hc/en-us/articles/9649551709332-TX-RZ50-Listening-Modes-and-Descriptions) and manual pp. 188–190.
 - Backup and restore: export or import configuration and reset mappings to defaults.
@@ -83,7 +82,6 @@ Environment values provide initial defaults. Settings persisted in /config take 
 | UMASK | 002 | Octal file creation mask; auth.json is always 0600 |
 | ONKYO_IP | empty | Receiver IP/hostname; configure in UI if not set |
 | ONKYO_PORT | 60128 | Optional advanced eISCP TCP port; normally leave unchanged |
-| POLL_INTERVAL | 5 | Quiet settling delay after receiver changes |
 | RESTORE_ON_NO_AUDIO | True | Restore captured input name when no recognized audio is reported |
 | MENU_PROTECTION | True | Suppress writes during unrecognized front-panel displays |
 | NAME_LIMIT | 10 | Maximum visible ASCII name length |
@@ -103,7 +101,7 @@ The entrypoint starts as root only to prepare the /config directory and OCD-owne
 
 ## Behavior and limitations
 
-OCD maintains a persistent eISCP connection and waits for receiver-pushed status changes instead of periodic polling. It uses the existing interval (five seconds by default) as a quiet settle delay, and sends bounded status queries at startup, after relevant events, for explicit actions and to finish settling or preview cleanup. Pause closes the connection and cancels queued automatic work; explicitly requested manual actions can temporarily connect. OCD writes only when the target name differs from the actual stored name. If firmware does not push codec or display changes, OCD may not detect those changes; after closing a menu, Pause then Resume to request a fresh check. Automatic writes require two consecutive stable readings of the receiver input, audio format/listening mode and (when menu protection is enabled) normal display. The receiver input/audio/display are rechecked immediately before writing. Temporary unrecognized audio must persist for at least 10 seconds before restoring the original name. Names accept up to 10 printable ASCII characters to preserve the supplied defaults; the TX-RZ50 shows only nine name characters before clipping alongside volume. The character counter excludes trailing spaces and flags aliases longer than nine. Add Padding to Names is enabled by default and right-pads names to the receiver protocol field width; disabling it sends unpadded names. Unpadded writes require hardware verification. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
+OCD maintains a persistent eISCP connection and waits for receiver-pushed status changes instead of periodic polling. It evaluates relevant updates immediately, without a configurable settling delay, and sends bounded status queries at startup, after relevant events, for explicit actions and to finish settling or preview cleanup. Pause closes the connection and cancels queued automatic work; explicitly requested manual actions can temporarily connect. OCD writes only when the target name differs from the actual stored name. If firmware does not push codec or display changes, OCD may not detect those changes; after closing a menu, Pause then Resume to request a fresh check. Automatic writes require two consecutive stable readings of the receiver input, audio format/listening mode and (when menu protection is enabled) normal display. The receiver input/audio/display are rechecked immediately before writing. Temporary unrecognized audio must persist for at least 10 seconds before restoring the original name. Names accept up to 10 printable ASCII characters to preserve the supplied defaults; the TX-RZ50 shows only nine name characters before clipping alongside volume. The mapping editor displays a nine-character limit, excludes trailing spaces from the count, and flags existing aliases longer than nine without truncating them. The ten-character storage limit remains for compatibility with existing aliases and input restoration. Add Padding to Names is enabled by default and right-pads names to the receiver protocol field width; disabling it sends unpadded names. Unpadded writes require hardware verification. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
 
 The RZ50 commands used for BD/DVD are `sNMCQSTNSLBD ` and `sNMCSLBD NMAtmos        ` (trailing spaces are meaningful). Writes are verified by reading the saved name back. Multiple concurrent controllers or connections from the same source IP may interfere; deploy on a different LAN host if a Home Assistant integration competes for receiver connections.
 
@@ -115,7 +113,7 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
-- 0.2.6 preview: persistent receiver-pushed events, no periodic status polling, true network-disconnecting Pause, and menu suspension until a normal display update. Push coverage on actual hardware remains unverified.
+- 0.2.7 preview: persistent receiver-pushed events, no periodic status polling, true network-disconnecting Pause, and menu suspension until a normal display update. Push coverage on actual hardware remains unverified.
 - 0.2.5 preview: temporary tests and Resume cancellation, explicit operation status, two stable readings and final menu/audio checks, and a 10-second no-audio restoration grace period. Remote activity between a final query and rename cannot be ruled out.
 - 0.2.4 preview: updated supplied default labels, factory-name columns, padding option, bulk save, per-row Test, expandable help, and Pure Audio exclusion. Back up existing mappings before updating unchanged defaults; preserve custom labels. Display mode is now WebUI-only.
 - 0.2.3 preview: 41 canonical TX-RZ50 listening modes, 18 canonical codecs, strict alias matching, removal of glyph injection, legacy mapping backup and migration, and safe glyph-name recovery.

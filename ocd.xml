@@ -19,8 +19,8 @@
   <Config Name="UMASK" Target="UMASK" Default="002" Type="Variable" Display="advanced" Required="true" Mask="false">Octal file creation mask</Config>
   <Config Name="Receiver IP" Target="ONKYO_IP" Default="" Type="Variable" Display="always" Required="false" Mask="false">Onkyo IP address; can also set in UI</Config>
   <Config Name="Receiver port" Target="ONKYO_PORT" Default="60128" Type="Variable" Display="advanced" Required="true" Mask="false">eISCP TCP port</Config>
-  <Config Name="Poll interval" Target="POLL_INTERVAL" Default="5" Type="Variable" Display="always" Required="true" Mask="false">Seconds between checks</Config>
   <Config Name="Require authentication" Target="REQUIRE_AUTH" Default="True" Type="Variable" Display="advanced" Required="true" Mask="false">Enable Basic authentication</Config>
   <Config Name="Auth username" Target="AUTH_USER" Default="admin" Type="Variable" Display="advanced" Required="false" Mask="false">Username</Config>
   <Config Name="Auth password" Target="AUTH_PSWD" Default="admin" Type="Variable" Display="advanced" Required="false" Mask="true">Initial password; change it in the WebUI</Config>
 </Container>
+

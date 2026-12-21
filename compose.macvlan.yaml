@@ -9,7 +9,6 @@ services:
       UMASK: "002"
       ONKYO_IP: "192.168.1.95"
       WEBUI_PORT: "8080"
-      POLL_INTERVAL: "5"
       RESTORE_ON_NO_AUDIO: "True"
       MENU_PROTECTION: "True"
       NAME_LIMIT: "10"

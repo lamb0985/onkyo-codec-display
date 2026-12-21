@@ -27,6 +27,33 @@ assert(mappingView.includes('Restore Defaults</button>'));
 console.log("PASS: mapping controls and cross-category drafts");
 
 assert(source.includes("s.test_active"));
-assert(source.includes("updateHeader();if(force"));
+assert(source.includes('updateHeader();if(page==="logs"'));
 assert(source.includes("seq!==refreshSequence"));
 console.log("PASS: temporary test control and status updates");
+
+vm.runInContext(`
+state={settings:{name_limit:10},logs:[]};
+assert.equal(mappingLimit(),9);
+assert.equal(mappingCount(countLabel("Stereo   ")),"6/9");
+assert.equal(mappingCount(countLabel("All Stereo")),"10/9 (clips)");
+state.settings.name_limit=8;
+assert.equal(mappingLimit(),8);
+`,context);
+assert(mappingView.includes('maxlength="'+ "'+mappingLimit()+'" + '"'));
+const logFns=source.slice(source.indexOf("function logText()"),source.indexOf("let refreshSequence"));
+vm.runInContext(logFns+`
+state.logs=[{time:"now",message:"new event"}];
+let element={_text:"old",scrollTop:400,clientHeight:100,scrollHeight:500,
+  get textContent(){return this._text},
+  set textContent(v){this._text=v;this.scrollTop=0;this.scrollHeight=600}
+};
+updateLogs(element);
+assert.equal(element.scrollTop,600,"follow newest log at bottom");
+element.scrollTop=150;
+state.logs.push({time:"now",message:"another event"});
+updateLogs(element);
+assert.equal(element.scrollTop,150,"keep older reading position");
+updateLogs(element);
+assert.equal(element.scrollTop,150,"unchanged logs must not touch scroll");
+`,context);
+console.log("PASS: nine-character mapping UI and sticky log scrolling");
