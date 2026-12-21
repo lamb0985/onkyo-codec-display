@@ -136,13 +136,19 @@ class TestOCD(unittest.TestCase):
         self.assertNotIn("interval",validate_settings({"interval":300},DEFAULT_SETTINGS))
         self.assertNotIn("add_padding",validate_settings({"add_padding":True},dict(DEFAULT_SETTINGS,add_padding=True)))
         self.assertNotIn("interval",validate_settings({},dict(DEFAULT_SETTINGS,interval=300)))
+        self.assertFalse(DEFAULT_SETTINGS["show_original_before_switch"])
+        migrated=validate_settings({"restore_no_audio":True},dict(DEFAULT_SETTINGS,restore_no_audio=True))
+        self.assertNotIn("restore_no_audio",migrated)
+        self.assertFalse(migrated["show_original_before_switch"])
+        self.assertTrue(validate_settings({"show_original_before_switch":True},DEFAULT_SETTINGS)["show_original_before_switch"])
+        with self.assertRaises(ValueError):validate_settings({"show_original_before_switch":"True"},DEFAULT_SETTINGS)
         with self.assertRaises(ValueError):validate_settings({"port":0},DEFAULT_SETTINGS)
     def test_write_wire_strips_trailing_spaces(self):
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
             r.rename("10","Atmos   ")
             send.assert_called_once_with("sNMCSLBD NMAtmos",write=True)
-    def test_stable_rename_and_restore_delay(self):
+    def test_stable_rename_and_no_audio_leaves_name_unchanged(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.settings["host"]="test";s.inputs["10"]["original_name"]="Volume"
             m=Manager(s);m.identity="test"
@@ -157,7 +163,7 @@ class TestOCD(unittest.TestCase):
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=5) as clock:
                 m.poll();clock.return_value=10;m.poll();r.rename.assert_not_called()
                 clock.return_value=15;m.poll()
-            r.rename.assert_called_once_with("10","Volume")
+            r.rename.assert_not_called()
 
     def receiver_fixture(self,td):
         s=Store(Path(td)); s.settings["host"]="test"; s.inputs["10"]["original_name"]="Volume"

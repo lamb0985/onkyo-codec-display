@@ -5,10 +5,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.10"
+VERSION = "0.2.11"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
-NO_AUDIO_GRACE = 10
+ORIGINAL_NAME_SECONDS = 1
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -201,7 +201,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "restore_no_audio": env_bool("RESTORE_ON_NO_AUDIO",True), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -225,6 +225,7 @@ class Store:
         self.settings = self.load("config.json", DEFAULT_SETTINGS)
         self.settings.pop("interval",None)  # obsolete settling delay
         self.settings.pop("add_padding",None)  # names are always unpadded
+        self.settings.pop("restore_no_audio",None)  # retired; do not migrate its value
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
@@ -447,15 +448,17 @@ class Manager:
         self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
         self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
         self.pending_test=None; self.preview=None; self.control_generation=0
-        self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
+        self.stable_key=None; self.stable_reads=0
         self.transport=None
         self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
         self.last_event_time=0
+        self.original_transition=None; self.last_write_started=0
     def reset_observation(self):
-        self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
+        self.stable_key=None; self.stable_reads=0
     def cancel_tests(self):
         # Caller holds store.lock. A written preview is cleaned up on a safe poll.
         self.pending_test=None
+        self.original_transition=None
         if self.preview: self.preview["until"]=0; self.preview["manual_while_paused"]=False
         self.control_generation+=1
         self.reset_observation()
@@ -490,6 +493,7 @@ class Manager:
     def handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
         if code=="SLI":
+            if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
@@ -513,6 +517,7 @@ class Manager:
         elif code=="PWR":
             self.power_off=value=="00"
             if self.power_off:
+                self.original_transition=None
                 self.event_due=None; self.reset_observation()
                 self.note("Receiver standby; waiting for power-on update")
                 return
@@ -538,8 +543,9 @@ class Manager:
         if self.preview is not None and self.preview["until"]>now:
             self.event_due=self.preview["until"]
             self.event_budget=3
-        elif self.no_audio_since is not None and operation=="settling" and self.event_budget>0:
-            self.event_due=max(now,self.no_audio_since[1]+NO_AUDIO_GRACE)
+        elif self.original_transition is not None and operation=="transition":
+            self.event_due=max(now,self.original_transition[2])
+            self.event_budget=3
         elif (operation=="settling" or self.preview is not None or self.pending_test is not None or not self.actions.empty()) and self.event_budget>0:
             self.event_due=now
         elif operation=="monitoring":
@@ -547,6 +553,7 @@ class Manager:
 
     def queue_test(self,action):
         # Caller holds store.lock. Latest test replaces an unexecuted test.
+        self.original_transition=None
         self.pending_test={**action,"expires":time.monotonic()+TEST_WAIT_SECONDS}
         self.control_generation+=1
         self.note("Test queued; waiting for a stable receiver display","testing")
@@ -608,6 +615,7 @@ class Manager:
                 return False
         with self.store.lock:
             if generation is not None and generation!=self.control_generation: return False
+            self.last_write_started=time.monotonic()
             r.rename(id,target)
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
         if isinstance(r,PushReceiver) and active==id:
@@ -707,10 +715,6 @@ class Manager:
         immediate=pushed and pending is None and preview is None and self.actions.empty()
         stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
-        if target is None:
-            if self.no_audio_since is None: self.no_audio_since=(active,now)
-            elif self.no_audio_since[0]!=active: self.no_audio_since=(active,now)
-        else: self.no_audio_since=None
         if not stable and not immediate:
             self.note("Waiting for two stable receiver readings","settling"); return
 
@@ -780,19 +784,41 @@ class Manager:
             except Exception as e: self.log("Action failed: "+str(e))
             return
         if settings["paused"] or not item["enabled"]:
+            self.original_transition=None
             self.note("Automatic renaming paused for input","paused"); return
-        if target is None:
-            if not settings["restore_no_audio"]:
-                self.note("No recognized audio; waiting","waiting"); return
-            if self.no_audio_since is None or now-self.no_audio_since[1]<NO_AUDIO_GRACE:
-                self.note("Waiting for audio (10-second grace period)","settling"); return
-            target=item["original_name"]
-        if not target: self.note("No recognized audio; waiting"); return
+        if not target:
+            self.original_transition=None
+            self.note("No recognized audio; waiting","waiting"); return
         label=valid_label(target,settings["name_limit"])
         if pushed and current==label:
+            self.original_transition=None
             self.note("Monitoring","monitoring"); return
+        if pushed and settings["show_original_before_switch"]:
+            # Use the user's saved original, never the receiver's factory alias.
+            # On first use the existing capture path records the actual name.
+            original=self.store.snapshot()["inputs"][active]["original_name"]
+            if original is None: original=safe_legacy_label(current,convert_marker=False)
+            try: original=valid_label(original,settings["name_limit"])
+            except ValueError: original=None
+            if original and original!=label:
+                transition=self.original_transition
+                if not transition or transition[:2]!=(active,original) or current!=original:
+                    started=time.monotonic()
+                    if current!=original:
+                        if not self.update_name(r,active,original,settings,active,expected=expected,generation=generation): return
+                        started=self.last_write_started
+                    with self.store.lock:
+                        if generation!=self.control_generation: return
+                        self.original_transition=(active,original,started+ORIGINAL_NAME_SECONDS)
+                    self.note("Showing original input name before audio name","transition"); return
+                if now<transition[2]:
+                    self.note("Showing original input name before audio name","transition"); return
+            else: self.original_transition=None
+        else: self.original_transition=None
         updated=self.update_name(r,active,label,settings,active,expected=expected,generation=generation)
-        if updated: self.note("Monitoring","monitoring")
+        if updated:
+            self.original_transition=None
+            self.note("Monitoring","monitoring")
     def run(self,stop_event=None):
         # No scheduled receiver polling. Socket receive timeouts are local
         # only; outgoing commands are bounded to receiver events, explicit
@@ -833,7 +859,7 @@ class Manager:
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
                     self.status["active"]=None
-                    self.menu_busy=False; self.power_off=False; self.reset_observation()
+                    self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.note("Connected; listening for receiver-pushed updates","waiting")
                     self.schedule_event(now)
                     seen_generation=generation
@@ -896,10 +922,12 @@ def validate_settings(data,existing):
     if type(result["port"])!=int or not 1<=result["port"]<=65535: raise ValueError("Invalid receiver port")
     result.pop("interval",None)  # ignore old configuration and backups
     result.pop("add_padding",None)
+    result.pop("restore_no_audio",None)
+    result.setdefault("show_original_before_switch",DEFAULT_SETTINGS["show_original_before_switch"])
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
-    for key in ("restore_no_audio","menu_protection","paused"):
+    for key in ("show_original_before_switch","menu_protection","paused"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 

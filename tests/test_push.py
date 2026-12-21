@@ -25,7 +25,7 @@ class MockAVR:
         self.server.settimeout(.1)
         self.port=self.server.getsockname()[1]
         self.stop=threading.Event()
-        self.conn=None;self.commands=[];self.connections=0;self.name="Atmos"
+        self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
         self.menu=None
         self.lock=threading.Lock()
@@ -58,7 +58,7 @@ class MockAVR:
                         _,h,n,_,_=struct.unpack(">4sIIB3s",buf[:16])
                         if len(buf)<h+n: break
                         cmd=bytes(buf[h:h+n]).decode()[2:].rstrip("\r")
-                        del buf[:h+n]; self.commands.append(cmd)
+                        del buf[:h+n]; self.commands.append(cmd); self.command_times.append((time.monotonic(),cmd))
                         response=None
                         if cmd=="SLIQSTN": response="SLI10"
                         elif cmd=="IFAQSTN": response=self.audio
@@ -134,6 +134,54 @@ class TestPush(unittest.TestCase):
                 stop.set()
                 worker.join(3)
                 avr.close()
+
+    def test_optional_original_name_transition(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,show_original_before_switch=True)
+            s.inputs["10"].update(original_name="CinemaBox",current_name="Atmos")
+            m=Manager(s); stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            writes=lambda:[(t,c) for t,c in avr.command_times if c.startswith("sNMCSL")]
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertEqual(writes(),[])
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox",timeout=.75))
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.original_transition is None))
+                self.assertEqual([c for t,c in writes()],["sNMCSLBD NMCinemaBox","sNMCSLBD NMStereo"])
+                self.assertGreaterEqual(writes()[1][0]-writes()[0][0],.99)
+                # An unrelated update with the same alias must not trigger a transition.
+                avr.push("IFVHDMI 1,2160p")
+                time.sleep(.5)
+                self.assertEqual(len(writes()),2)
+                # Open a menu during the hold and replace the intended alias.
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,7.1 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox",timeout=.75))
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
+                count=len(avr.commands);time.sleep(1.2)
+                self.assertEqual(len(avr.commands),count)
+                self.assertEqual(len(writes()),3)
+                avr.menu=None;avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:avr.name=="Atmos"))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.original_transition is None))
+                self.assertEqual([c for t,c in writes()][2:],["sNMCSLBD NMCinemaBox","sNMCSLBD NMAtmos"])
+                # Disabling the feature restores immediate, single-write behavior.
+                with s.lock:
+                    s.settings["show_original_before_switch"]=False;m.control_generation+=1
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,7.1 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="Direct",timeout=.75))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertEqual([c for t,c in writes()][4:],["sNMCSLBD NMDirect"])
+            finally:
+                stop.set();worker.join(3);avr.close()
 
     def test_initial_pause_never_connects(self):
         with TemporaryDirectory() as td:
