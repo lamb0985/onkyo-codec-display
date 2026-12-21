@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 NO_AUDIO_GRACE = 10
@@ -298,21 +298,212 @@ class Receiver:
         self.send("sNMCSL"+SELECTORS[id][0]+"NM"+(target.ljust(len(field)) if pad else target),write=True)
         if self.name(id).strip()!=target: raise RuntimeError("Name write could not be verified")
 
+class ReceiverEventPending(Exception):
+    """A new receiver event must be handled before any further command."""
+
+class PushReceiver(Receiver):
+    """One TCP session; preserve unrelated messages while awaiting a reply."""
+    def __init__(self,host,port):
+        super().__init__(host,port)
+        self.sock=socket.create_connection((host,port),timeout=3)
+        self.buffer=bytearray()
+        self.events=deque()
+        self.values={}
+        self.names={}
+        self.closed=False
+        self.verifying_write=False
+
+    def close(self):
+        self.closed=True
+        try: self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError: pass
+        self.sock.close()
+
+    def read_message(self,timeout):
+        deadline=time.monotonic()+timeout
+        while not self.closed:
+            if len(self.buffer)>=16:
+                magic,hlen,size,_,_=struct.unpack(">4sIIB3s",self.buffer[:16])
+                if magic!=b"ISCP" or not 16<=hlen<=256 or size>1048576:
+                    raise ValueError("Invalid eISCP frame")
+                if len(self.buffer)>=hlen+size:
+                    raw=bytes(self.buffer[hlen:hlen+size])
+                    del self.buffer[:hlen+size]
+                    result=raw.decode("utf-8","replace").rstrip("\x1a\r\n")
+                    if result.startswith("!1"): return result[2:]
+                    continue
+            remain=deadline-time.monotonic()
+            if remain<=0: return None
+            self.sock.settimeout(remain)
+            try: chunk=self.sock.recv(65536)
+            except socket.timeout: return None
+            if not chunk: raise ConnectionError("Receiver closed connection")
+            self.buffer.extend(chunk)
+        raise ConnectionError("Receiver session closed")
+
+    def remember(self,message,notify=False):
+        key=message[:3]
+        if message.startswith("sNMCSL"):
+            for id,(selector,_) in SELECTORS.items():
+                prefix="sNMCSL"+selector+"NM"
+                if message.startswith(prefix): self.names[id]=message[len(prefix):]; break
+            return
+        # Name and discovery replies are not spontaneous audio/display events.
+        if key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR"): return
+        changed=self.values.get(key)!=message
+        if changed and key in ("SLI","LMD","IFV"): self.values.pop("IFA",None)
+        self.values[key]=message
+        if notify and (changed or key=="OSD"):
+            self.events.append(message)
+
+    def observed(self,code):
+        # Cached unsolicited updates are the primary source of state; only
+        # fetch missing values during a bounded event evaluation.
+        return self.values.get(code) or self.send(code+"QSTN")
+
+    def observed_display(self):
+        return bytes.fromhex(self.observed("FLD")[3:]).decode("utf-8","replace").strip()
+
+    def observed_name(self,id):
+        return self.names.get(id) or self.name(id)
+
+    def receive(self,timeout=0.25):
+        message=self.read_message(timeout)
+        if message is not None: self.remember(message,notify=True)
+
+    def rename(self,id,target,field,pad=True):
+        if self.events: raise ReceiverEventPending("Receiver activity arrived before rename")
+        self.verifying_write=True
+        try: super().rename(id,target,field,pad)
+        finally: self.verifying_write=False
+
+    def send(self,command,expected=None,write=False):
+        if self.closed: raise ConnectionError("Receiver session closed")
+        if self.events and not self.verifying_write:
+            raise ReceiverEventPending("Receiver activity arrived before query")
+        payload=b"!1"+command.encode("ascii")+b"\r"
+        self.sock.settimeout(4)
+        self.sock.sendall(struct.pack(">4sIIB3s",b"ISCP",16,len(payload),1,b"\0"*3)+payload)
+        deadline=time.monotonic()+(1 if write else 4)
+        prefix=expected or command[:3]
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                if write: return
+                raise TimeoutError("Response timed out: "+command[:3])
+            message=self.read_message(remaining)
+            if message is None:
+                if write: return
+                raise TimeoutError("Response timed out: "+command[:3])
+            if not write and message.startswith(prefix):
+                self.remember(message)
+                return message
+            self.remember(message,notify=True)
+
 class Manager:
     def __init__(self,store):
         self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
         self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
         self.pending_test=None; self.preview=None; self.control_generation=0
         self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
+        self.transport=None
+        self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
+        self.last_event_time=0
     def reset_observation(self):
         self.stable_key=None; self.stable_reads=0; self.no_audio_since=None
     def cancel_tests(self):
         # Caller holds store.lock. A written preview is cleaned up on a safe poll.
         self.pending_test=None
-        if self.preview: self.preview["until"]=0
+        if self.preview: self.preview["until"]=0; self.preview["manual_while_paused"]=False
         self.control_generation+=1
         self.reset_observation()
         self.note("Paused" if self.store.settings["paused"] else "Resume requested; waiting for a safe receiver reading","paused" if self.store.settings["paused"] else "settling")
+    def stop_communication(self):
+        # Caller holds store.lock. Preview cleanup is deferred until Resume.
+        self.cancel_tests()
+        while not self.actions.empty():
+            try: self.actions.get_nowait()
+            except queue.Empty: break
+        transport=self.transport
+        if transport is not None: transport.close()
+        self.status["connected"]=False
+        self.note("Paused; receiver connection closed","paused")
+
+    def manual_work(self):
+        return self.pending_test is not None or not self.actions.empty() or (
+            self.preview is not None and self.preview.get("manual_while_paused",False))
+
+    def schedule_event(self,now,interval,*,fresh=True):
+        self.event_due=now+interval
+        if fresh: self.event_budget=3
+
+    def pushed_display_normal(self,display,settings,inputs):
+        active=self.status.get("active")
+        item=inputs.get(active,{})
+        # Use the most recently verified/reported input name, not arbitrary
+        # factory aliases that could also appear in setup screens.
+        name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or item.get("factory_name")
+        return bool(name and normal_display(display,name,settings["display_width"]))
+
+    def handle_push(self,message,now,settings,inputs):
+        code=message[:3]; value=message[3:]
+        interval=settings["interval"]
+        if code=="SLI":
+            self.status["active"]=value.upper()
+            if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
+                self.menu_busy=False
+        elif code=="IFA":
+            fields=value.split(",")
+            self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
+        elif code=="FLD":
+            try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
+            except ValueError: display=""
+            self.status["display"]=display
+            if settings["menu_protection"] and inputs.get(self.status.get("active"),{}).get("current_name"):
+                if not self.pushed_display_normal(display,settings,inputs):
+                    self.menu_busy=True; self.event_due=None; self.reset_observation()
+                    self.note("Menu protection: pushed display busy; waiting for receiver update","menu_protection")
+                    return
+                was_busy=self.menu_busy; self.menu_busy=False
+                if was_busy and self.transport: self.transport.values.pop("IFA",None)
+                if not was_busy:
+                    if self.event_due is not None: self.schedule_event(now,interval,fresh=False)
+                    return
+        elif code=="PWR":
+            self.power_off=value=="00"
+            if self.power_off:
+                self.event_due=None; self.reset_observation()
+                self.note("Receiver standby; waiting for power-on update")
+                return
+        elif code=="MVL": self.status["volume"]=value
+        if code=="LMD" and value=="11":
+            self.event_due=None; self.reset_observation()
+            self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
+        if code=="IFA" and pure_audio(self.status["listening_mode"]):
+            self.event_due=None; self.reset_observation()
+            self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
+        if self.menu_busy or self.power_off: return
+        if code in ("SLI","IFA","IFV","LMD","PWR","FLD"):
+            self.reset_observation(); self.schedule_event(now,interval)
+        elif code in ("MVL","AMT","DIF","OSD") and self.event_due is not None:
+            # Defer already-pending work during remote operation. Volume-only
+            # changes must not trigger a new audio interrogation.
+            self.reset_observation(); self.schedule_event(now,interval,fresh=False)
+
+    def follow_up(self,now,settings):
+        """Bounded settling/preview/restore checks, never periodic polling."""
+        if self.menu_busy or self.power_off: return
+        operation=self.status.get("operation")
+        if self.preview is not None and self.preview["until"]>now:
+            self.event_due=self.preview["until"]
+            self.event_budget=3
+        elif self.no_audio_since is not None and operation=="settling" and self.event_budget>0:
+            self.event_due=max(now+settings["interval"],self.no_audio_since[1]+NO_AUDIO_GRACE)
+        elif (operation=="settling" or self.preview is not None or self.pending_test is not None or not self.actions.empty()) and self.event_budget>0:
+            self.event_due=now+settings["interval"]
+        elif operation=="monitoring":
+            self.note("Monitoring receiver-pushed updates","monitoring")
+
     def queue_test(self,action):
         # Caller holds store.lock. Latest test replaces an unexecuted test.
         self.pending_test={**action,"expires":time.monotonic()+max(TEST_WAIT_SECONDS,3*self.store.settings["interval"])}
@@ -347,6 +538,11 @@ class Manager:
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
     def update_name(self,r,id,target,settings,active,pad=True,expected=None,generation=None):
+        if isinstance(r,PushReceiver) and settings["menu_protection"]:
+            live_display=r.display()
+            if not self.pushed_display_normal(live_display,settings,self.store.snapshot()["inputs"]):
+                self.menu_busy=True; self.reset_observation()
+                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return False
         field=r.name(id); current=field.strip()
         with self.store.lock:
             item=self.store.inputs[id]
@@ -363,12 +559,23 @@ class Manager:
             active_name=current if active==id else r.name(active).strip() if active in SELECTORS else ""
             display=r.display()
             if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
-                self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return False
+                if not normal_display(display,active_name,settings["display_width"]):
+                    self.menu_busy=True
+                    self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection")
+                else:
+                    self.reset_observation(); self.note("Display changed; waiting for stability","settling")
+                return False
         with self.store.lock:
             if generation is not None and generation!=self.control_generation: return False
             if pad: r.rename(id,target,field)
             else: r.rename(id,target,field,pad=False)
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
+        if isinstance(r,PushReceiver) and active==id:
+            # If the receiver does not push its own rename display, the old
+            # cached FLD text must not be treated as the next menu state.
+            try: cached=bytes.fromhex(r.values.get("FLD","")[3:]).decode("utf-8","replace").strip()
+            except ValueError: cached=""
+            if not normal_display(cached,target,settings["display_width"]): r.values.pop("FLD",None)
         self.reset_observation()
         self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
     def repair_glyph_names(self,r,settings,active,expected=None,generation=None):
@@ -390,16 +597,42 @@ class Manager:
                         self.store.save("config.json",self.store.settings)
             except Exception as e: self.note("Legacy name recovery pending: "+str(e))
 
-    def poll(self):
+    def poll(self,r=None):
         with self.store.lock:
             cfg=self.store.snapshot(); generation=self.control_generation
         settings=cfg["settings"]
         if not settings["host"]:
             self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
-        r=Receiver(settings["host"],settings["port"])
-        active=r.send("SLIQSTN")[3:].upper(); audio=r.send("IFAQSTN"); fields=audio[3:].split(",")
+        if settings["paused"] and not self.manual_work():
+            self.status["connected"]=False; self.note("Paused; receiver connection closed","paused"); return
+        if r is None: r=Receiver(settings["host"],settings["port"])
+        # Check the display first in push mode. Do not send status/name commands
+        # while a known active input's display is occupied by a receiver menu.
+        first_display=None; observed_current=None
+        pushed=isinstance(r,PushReceiver)
+        if pushed and settings["menu_protection"]:
+            first_display=r.observed_display()
+            active_known=self.status.get("active")
+            if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
+                self.status["display"]=first_display
+                self.menu_busy=True; self.reset_observation()
+                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return
+        active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
+        if pushed and settings["menu_protection"]:
+            self.status["active"]=active
+            if active not in SELECTORS:
+                self.note("Unsupported active input"); return
+            observed_current=r.observed_name(active).strip()
+            if not normal_display(first_display or "",observed_current,settings["display_width"]):
+                self.status["display"]=first_display or ""
+                with self.store.lock:
+                    self.store.inputs[active]["current_name"]=observed_current
+                    self.store.save("inputs.json",self.store.inputs)
+                self.menu_busy=True; self.reset_observation()
+                self.note("Menu protection: display busy; waiting for receiver update","menu_protection"); return
+        audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
-        try: self.status["display"]=r.display()
+        try: self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
         except Exception: self.status["display"]=""
         if self.identity!=settings["host"]:
             self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation(); self.discover(r,settings["host"])
@@ -415,12 +648,19 @@ class Manager:
         if active not in SELECTORS or active not in cfg["inputs"]:
             self.reset_observation(); self.note("Unsupported active input"); return
         item=cfg["inputs"][active]
-        current=r.name(active).strip()
+        current=observed_current if observed_current is not None else (r.observed_name(active) if pushed else r.name(active)).strip()
         key=self.audio_key(active,audio)
         display=self.status["display"]
         expected=(key,display)
         if settings["menu_protection"] and not normal_display(display,current,settings["display_width"]):
-            self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return
+            self.menu_busy=True; self.reset_observation(); self.note("Menu protection: display busy; renaming suspended","menu_protection"); return
+        self.menu_busy=False
+        if pushed and item.get("current_name")!=current:
+            with self.store.lock:
+                saved=self.store.inputs[active]
+                saved["current_name"]=current
+                if saved["original_name"] is None: saved["original_name"]=safe_legacy_label(current,convert_marker=False)
+                self.store.save("inputs.json",self.store.inputs)
         stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
         if target is None:
@@ -457,7 +697,7 @@ class Manager:
                 # Keep cleanup information even if the write succeeds but readback fails.
                 with self.store.lock:
                     if generation!=self.control_generation: return
-                    self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS}
+                    self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS,"manual_while_paused":settings["paused"]}
                 ok=self.update_name(r,id,pending["name"],settings,active,pad=pending.get("add_padding",settings["add_padding"]),expected=expected,generation=generation)
                 if not ok:
                     with self.store.lock:
@@ -473,7 +713,7 @@ class Manager:
         if preview:
             self.note("Testing name; automatic monitoring resumes automatically","testing"); return
 
-        self.repair_glyph_names(r,settings,active,expected=expected,generation=generation)
+        if not settings["paused"]: self.repair_glyph_names(r,settings,active,expected=expected,generation=generation)
         if self.stable_reads<2: return
         # Restore requests are explicit. Process one changed input per safe poll;
         # after a rename, the receiver must settle again before the next write.
@@ -504,15 +744,91 @@ class Manager:
             target=item["original_name"]
         if not target: self.note("No recognized audio; waiting"); return
         label=valid_label(target,settings["name_limit"])
+        if pushed and current==label:
+            self.note("Monitoring","monitoring"); return
         updated=self.update_name(r,active,label,settings,active,pad=settings["add_padding"] or target==item["original_name"],expected=expected,generation=generation)
         if updated: self.note("Monitoring","monitoring")
-    def run(self):
-        while True:
-            start=time.monotonic()
-            try:self.poll()
+    def run(self,stop_event=None):
+        # No scheduled receiver polling. Socket receive timeouts are local
+        # only; outgoing commands are bounded to receiver events, explicit
+        # WebUI requests, connection bootstrap, and settling/cleanup.
+        seen_generation=-1; retry_at=0; address=None
+        while stop_event is None or not stop_event.is_set():
+            with self.store.lock:
+                cfg=self.store.snapshot(); settings=cfg["settings"]; generation=self.control_generation
+                manual=self.manual_work()
+                if self.pending_test and time.monotonic()>=self.pending_test["expires"]:
+                    self.pending_test=None; self.log("Test expired before the receiver was ready")
+                    manual=self.manual_work()
+                transport=self.transport
+            now=time.monotonic()
+            wanted=(settings["host"],settings["port"])
+            if not wanted[0] or (settings["paused"] and not manual):
+                if transport:
+                    transport.close()
+                    with self.store.lock:
+                        if self.transport is transport: self.transport=None
+                address=None; self.event_due=None; self.event_budget=0
+                self.status["connected"]=False
+                self.note("Paused; receiver connection closed","paused") if settings["paused"] else self.note("Set receiver IP in Settings")
+                time.sleep(0.25); continue
+            if transport and (transport.closed or wanted!=address):
+                transport.close()
+                with self.store.lock:
+                    if self.transport is transport: self.transport=None
+                transport=None
+            try:
+                if transport is None:
+                    if now<retry_at:
+                        time.sleep(min(0.25,retry_at-now)); continue
+                    transport=PushReceiver(*wanted)
+                    with self.store.lock:
+                        if self.store.settings["paused"] and not self.manual_work():
+                            transport.close(); continue
+                        self.transport=transport
+                    address=wanted; self.status["connected"]=True
+                    self.status["active"]=None
+                    self.menu_busy=False; self.power_off=False; self.reset_observation()
+                    self.note("Connected; listening for receiver-pushed updates","waiting")
+                    self.schedule_event(now,settings["interval"])
+                    seen_generation=generation
+                # A user-requested save/resume/test triggers one new evaluation,
+                # but never bypasses known menu protection.
+                if generation!=seen_generation:
+                    seen_generation=generation
+                    if not self.menu_busy and not self.power_off:
+                        self.reset_observation(); self.schedule_event(now,settings["interval"])
+                transport.receive(0.25)
+                while transport.events:
+                    message=transport.events.popleft()
+                    # Use current stored input names after a verified rename.
+                    latest=self.store.snapshot()
+                    self.handle_push(message,time.monotonic(),latest["settings"],latest["inputs"])
+                now=time.monotonic()
+                if self.event_due is not None and now>=self.event_due and not self.menu_busy and not self.power_off and self.event_budget>0:
+                    self.event_due=None; self.event_budget-=1
+                    self.poll(transport)
+                    if self.status["operation"]=="menu_protection":
+                        # No periodic probes of an occupied display. A normal
+                        # pushed FLD update re-enables processing.
+                        self.event_due=None
+                    else:
+                        self.follow_up(time.monotonic(),settings)
+            except ReceiverEventPending:
+                self.reset_observation()
+                self.schedule_event(time.monotonic(),settings["interval"],fresh=False)
+                self.note("Receiver activity; waiting for stability","settling")
             except Exception as e:
-                self.reset_observation(); self.status["connected"]=False; self.note("Receiver communication: "+str(e),"disconnected")
-            time.sleep(max(0.1,self.store.snapshot()["settings"]["interval"]-(time.monotonic()-start)))
+                if transport: transport.close()
+                with self.store.lock:
+                    if self.transport is transport: self.transport=None
+                    paused=self.store.settings["paused"] and not self.manual_work()
+                address=None; self.event_due=None; self.event_budget=0; self.reset_observation()
+                self.status["connected"]=False
+                if paused: self.note("Paused; receiver connection closed","paused")
+                else: self.note("Receiver communication: "+str(e),"disconnected")
+                retry_at=time.monotonic()+max(5,settings["interval"])
+        if self.transport: self.transport.close(); self.transport=None
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
         with self.store.lock:
@@ -574,7 +890,9 @@ def handler(manager):
                         new=validate_settings(data,store.settings)
                         if new["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Receiver already has saved input names; use a separate configuration for a different receiver")
                         store.settings=new;store.save("config.json",store.settings)
-                        if "paused" in data: manager.cancel_tests()
+                        if "paused" in data:
+                            if new["paused"]: manager.stop_communication()
+                            else: manager.cancel_tests()
                         else: manager.control_generation+=1
                         if new["host"]!=manager.identity: manager.identity=None
                     elif path=="/api/inputs":
@@ -583,7 +901,7 @@ def handler(manager):
                         if "enabled" in data:
                             if type(data["enabled"])!=bool:raise ValueError("Invalid enabled")
                             item["enabled"]=data["enabled"]
-                        store.save("inputs.json",store.inputs)
+                        store.save("inputs.json",store.inputs);manager.control_generation+=1
                     elif path=="/api/mappings":
                         kind=data["kind"]; name=data["name"]
                         if kind not in store.mappings or not isinstance(name,str) or not name.strip() or len(name)>128:raise ValueError("Invalid mapping")
@@ -591,7 +909,7 @@ def handler(manager):
                         name=canonical_mapping_key(name,kind,store.mappings[kind])
                         if data.get("delete"):store.mappings[kind].pop(name,None)
                         else:store.mappings[kind][name]=valid_label(data["label"],store.settings["name_limit"])
-                        store.save("mappings.json",store.mappings)
+                        store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/mappings-bulk":
                         if type(data.get("add_padding")) is not bool: raise ValueError("Invalid padding option")
                         updated=copy.deepcopy(store.mappings)
@@ -605,10 +923,10 @@ def handler(manager):
                                 updated[kind][name]=valid_label(label,store.settings["name_limit"])
                         settings={**store.settings,"add_padding":data["add_padding"]}
                         store.save("mappings.json",updated);store.mappings=updated
-                        store.save("config.json",settings);store.settings=settings
+                        store.save("config.json",settings);store.settings=settings;manager.control_generation+=1
                     elif path=="/api/default-mappings":
                         store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
-                        store.save("mappings.json",store.mappings)
+                        store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/import":
                         settings=validate_settings(data["settings"],store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")
@@ -628,7 +946,8 @@ def handler(manager):
                                 mappings[kind][canonical_mapping_key(key,kind,mappings[kind])]=valid_label(value,settings["name_limit"])
                         store.settings=settings;store.inputs=inputs;store.mappings=mappings
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
-                        manager.identity=None
+                        manager.identity=None;manager.control_generation+=1
+                        if settings["paused"]: manager.stop_communication()
                     elif path=="/api/action":
                         data.pop("active_test",None)
                         data.pop("remaining",None)

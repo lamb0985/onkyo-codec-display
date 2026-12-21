@@ -1,0 +1,163 @@
+import socket
+import struct
+import threading
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from app import Manager, Store, PushReceiver
+
+def frame(message):
+    payload=("!1"+message+"\x1a\r\n").encode()
+    return struct.pack(">4sIIB3s", b"ISCP", 16, len(payload), 1, b"\0"*3)+payload
+
+def wait_for(predicate, timeout=5):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if predicate(): return True
+        time.sleep(.02)
+    return bool(predicate())
+
+class MockAVR:
+    def __init__(self):
+        self.server=socket.socket()
+        self.server.bind(("127.0.0.1",0));self.server.listen()
+        self.server.settimeout(.1)
+        self.port=self.server.getsockname()[1]
+        self.stop=threading.Event()
+        self.conn=None;self.commands=[];self.connections=0;self.name="DD Atmos"
+        self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
+        self.menu=None
+        self.lock=threading.Lock()
+        self.thread=threading.Thread(target=self.run,daemon=True)
+        self.thread.start()
+
+    def display(self):
+        value=self.menu if self.menu is not None else self.name.ljust(9)+"-32.0"
+        return "FLD"+value.encode().hex()
+
+    def push(self,message):
+        with self.lock:
+            if self.conn: self.conn.sendall(frame(message))
+
+    def run(self):
+        while not self.stop.is_set():
+            try: conn,_=self.server.accept()
+            except (socket.timeout,OSError): continue
+            self.connections+=1
+            conn.settimeout(.1)
+            self.conn=conn
+            buf=bytearray()
+            try:
+                while not self.stop.is_set():
+                    try: data=conn.recv(65536)
+                    except socket.timeout: continue
+                    if not data: break
+                    buf.extend(data)
+                    while len(buf)>=16:
+                        _,h,n,_,_=struct.unpack(">4sIIB3s",buf[:16])
+                        if len(buf)<h+n: break
+                        cmd=bytes(buf[h:h+n]).decode()[2:].rstrip("\r")
+                        del buf[:h+n]; self.commands.append(cmd)
+                        response=None
+                        if cmd=="SLIQSTN": response="SLI10"
+                        elif cmd=="IFAQSTN": response=self.audio
+                        elif cmd=="FLDQSTN": response=self.display()
+                        elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model></response>'
+                        elif cmd.startswith("sNMCQSTNSL"): response="sNMCSLBD NM"+self.name.ljust(13)
+                        elif cmd.startswith("sNMCSLBD NM"):
+                            self.name=cmd[len("sNMCSLBD NM"):].strip()
+                            response=self.display()
+                        if response: self.push(response)
+            except (ConnectionError,OSError): pass
+            finally:
+                self.conn=None;conn.close()
+
+    def close(self):
+        self.stop.set()
+        self.server.close()
+        if self.conn:
+            try: self.conn.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+        self.thread.join(2)
+
+class TestPush(unittest.TestCase):
+    def test_persistent_session_idle_menu_resume_and_pause(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=.1)
+            s.inputs["10"].update(original_name="BD/DVD",current_name="DD Atmos")
+            m=Manager(s); stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertEqual(avr.connections,1)
+                count=len(avr.commands)
+                time.sleep(.6)
+                self.assertEqual(len(avr.commands),count,"idle should send zero commands")
+                avr.push("MVL25")
+                time.sleep(.4)
+                self.assertEqual(len(avr.commands),count,"volume update should not trigger queries")
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
+                before=len(avr.commands)
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,7.1 ch,"
+                avr.push(avr.audio)
+                time.sleep(.6)
+                self.assertEqual(len(avr.commands),before,"menu protection should send zero commands")
+                avr.menu=None;avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:avr.name=="Direct"))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertEqual(avr.connections,1)
+                self.assertTrue(any(x.startswith("sNMCSL") for x in avr.commands))
+                with s.lock:
+                    s.settings["paused"]=True;m.stop_communication()
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                count=len(avr.commands)
+                time.sleep(.6)
+                self.assertEqual(len(avr.commands),count,"paused should send zero commands")
+                self.assertEqual(avr.connections,1)
+                self.assertFalse(m.status["connected"])
+                with s.lock:
+                    s.settings["paused"]=False;m.cancel_tests()
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertEqual(avr.connections,2)
+            finally:
+                stop.set()
+                worker.join(3)
+                avr.close()
+
+    def test_initial_pause_never_connects(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=.1,paused=True)
+            m=Manager(s);stop=threading.Event()
+            t=threading.Thread(target=m.run,args=(stop,),daemon=True);t.start()
+            try:
+                time.sleep(.6)
+                self.assertEqual(avr.connections,0)
+                self.assertEqual(avr.commands,[])
+                self.assertFalse(m.status["connected"])
+            finally:
+                stop.set();t.join(2);avr.close()
+
+    def test_fragmented_push_and_unsolicited_reply(self):
+        left,right=socket.socketpair()
+        from unittest.mock import patch
+        with patch("app.socket.create_connection",return_value=left):
+            r=PushReceiver("test",60128)
+        try:
+            raw=frame("LMD01")
+            right.sendall(raw[:9])
+            r.receive(.02);self.assertFalse(r.events)
+            right.sendall(raw[9:])
+            r.receive(.1);self.assertEqual(r.events.popleft(),"LMD01")
+            right.sendall(frame("MVL20")+frame("SLI10"))
+            self.assertEqual(r.send("SLIQSTN"),"SLI10")
+            self.assertEqual(r.events.popleft(),"MVL20")
+            self.assertEqual(r.observed("SLI"),"SLI10")
+            self.assertFalse(r.events)
+        finally:
+            r.close();right.close()
+
+if __name__=="__main__":unittest.main()
