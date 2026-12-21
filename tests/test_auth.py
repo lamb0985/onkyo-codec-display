@@ -55,6 +55,11 @@ class AuthTest(unittest.TestCase):
                     self.assertEqual(status["auth"],{"REQUIRE_AUTH":True,"AUTH_USER":"admin"})
                     self.assertNotIn("AUTH_PSWD",json.dumps(status))
                     self.assertNotIn("auth",call("/api/export","admin:admin"))
+                    self.assertTrue(call("/api/mappings","admin:admin",{"kind":"listening_modes","name":"Dolby Atmos","label":"[DD] Atmos"})["ok"])
+                    glyph="\x12\x13 Atmos"
+                    self.assertEqual(call("/api/state","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
+                    self.assertEqual(call("/api/export","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
+                    self.assertEqual(Store(Path(temp)).mappings["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertTrue(call("/api/auth","admin:admin",{"AUTH_USER":"newuser","AUTH_PSWD":"newpassword"})["ok"])
                     with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
                     self.assertEqual(error.exception.code,401)

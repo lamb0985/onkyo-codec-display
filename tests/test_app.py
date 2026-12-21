@@ -1,7 +1,7 @@
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from app import Store, desired_label, normal_display, valid_label, validate_settings, DEFAULT_SETTINGS, DEFAULT_MODES, DEFAULT_CODECS, Receiver, Manager
+from app import Store, desired_label, normal_display, valid_label, validate_settings, DEFAULT_SETTINGS, DEFAULT_MODES, DEFAULT_CODECS, Receiver, Manager, DOLBY_GLYPH, glyph_text
 from unittest.mock import patch, MagicMock
 
 class TestOCD(unittest.TestCase):
@@ -22,6 +22,21 @@ class TestOCD(unittest.TestCase):
         for name in DEFAULT_MODES.values():valid_label(name)
         for name in DEFAULT_CODECS.values():valid_label(name)
         with self.assertRaises(ValueError):valid_label("12345678901")
+    def test_native_dolby_glyph(self):
+        glyph=DOLBY_GLYPH
+        self.assertEqual(valid_label("[DD] Atmos"),glyph+" Atmos")
+        self.assertEqual(valid_label(glyph+" TrueHD"),glyph+" TrueHD")
+        self.assertEqual(glyph_text(glyph+" Atmos"),"[DD] Atmos")
+        self.assertTrue(normal_display(glyph+" Atmos -32.0",glyph+" Atmos"))
+        self.assertTrue(normal_display(glyph+" TrueHD-32.0",glyph+" TrueHD"))
+        self.assertFalse(normal_display("1.I/O Assign",glyph+" Atmos"))
+        for invalid in ("\x12Atmos","\x13Atmos","\x12\x13\x00","[DD] 12345678","\x1a","\nAtmos","😀"):
+            with self.assertRaises(ValueError):valid_label(invalid)
+        r=Receiver("127.0.0.1",60128)
+        with patch.object(r,"send") as send, patch.object(r,"name",return_value=glyph+" Atmos     "):
+            r.rename("10",valid_label("[DD] Atmos"),"Dolby Surr   ")
+            send.assert_called_once_with("sNMCSLBD NM"+glyph+" Atmos     ",write=True)
+
     def test_store(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.inputs["10"]["original_name"]="Volume";s.save("inputs.json",s.inputs)

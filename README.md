@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.1.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.2.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -47,7 +47,7 @@ Macvlan requires a supported Linux host and LAN interface. The container uses it
 
 - Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
-- Audio Mappings: separately edit listening-mode and audio-format labels.
+- Audio Mappings: separately edit listening-mode and audio-format labels. Use **Insert Dolby logo** next to a label to insert the `[DD]` marker. It occupies two receiver display characters, so `[DD] Atmos` counts as eight. Save the mapping to enable it; existing/default labels remain unchanged.
 - Settings: receiver IP and port, polling interval, priority, display width and name limit, restoration, menu protection, pause/resume.
 - Live Logs: filter, copy or download recent application logs.
 - Backup and restore: export or import configuration and reset mappings to defaults.
@@ -104,9 +104,11 @@ The entrypoint starts as root only to prepare the /config directory and OCD-owne
 
 ## Behavior and limitations
 
-OCD polls every five seconds by default and writes only when the target name differs from the actual stored name. No cooldown is imposed. Names are limited to 10 printable ASCII characters and padded to the original protocol-field width. The RZ50 fits only 14 display characters total, so long labels may be clipped alongside volume. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
+OCD polls every five seconds by default and writes only when the target name differs from the actual stored name. No cooldown is imposed. Names are limited to 10 display characters (printable ASCII plus the explicit Dolby glyph pair) and padded to the original protocol-field width. The RZ50 fits only 14 display characters total, so long labels may be clipped alongside volume. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
 
 The RZ50 commands used for BD/DVD are `sNMCQSTNSLBD ` and `sNMCSLBD NMAtmos        ` (trailing spaces are meaningful). Writes are verified by reading the saved name back. Multiple concurrent controllers or connections from the same source IP may interfere; deploy on a different LAN host if a Home Assistant integration competes for receiver connections.
+
+The TX-RZ50 accepted and returned native Dolby glyph bytes 0x12 0x13 in a test input name and FLD display readback. The logo appearance has not been visually confirmed, and a WebUI interruption was reported during the test. The feature is opt-in per mapping; remove the marker to revert to plain text. Other models have not been tested.
 
 ## Development and publishing
 
@@ -114,6 +116,7 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
+- 0.2.2 preview: optional native Dolby glyph insertion, safe WebUI representation, physical character counting, and glyph-aware name validation.
 - 0.2.1 preview: canonical ONKYO_IP and WEBUI_PORT variables, optional advanced ONKYO_PORT, legacy variable compatibility, configurable WebUI port examples, and Unraid UID 99 / GID 100 defaults.
 - 0.2.0 preview: persistent WebUI authentication, default admin/admin, authentication editor, PUID/PGID/UMASK runtime support, optional dedicated-IP Compose example, updated Unraid template.
 - 0.1.0 preview: eISCP rename and readback, immediate five-second polling, no-audio restoration, listening mode/codec mapping, clipped-display guard, Dracula management UI, persistent optional configuration, Docker and Unraid packaging.

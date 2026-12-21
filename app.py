@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -102,9 +102,18 @@ class Store:
     def snapshot(self):
         with self.lock: return copy.deepcopy({"settings":self.settings,"inputs":self.inputs,"mappings":self.mappings})
 
+DOLBY_GLYPH = "\x12\x13"
+DOLBY_TOKEN = "[DD]"
+
+def glyph_text(value):
+    return value.replace(DOLBY_GLYPH,DOLBY_TOKEN)
+
 def valid_label(value, limit=10):
-    if not isinstance(value,str) or not value.strip() or len(value)>limit or any(ord(c)<32 or ord(c)>126 for c in value):
-        raise ValueError(f"Names must contain 1–{limit} printable ASCII characters")
+    if not isinstance(value,str):
+        raise ValueError("Display name must be text")
+    value=value.replace(DOLBY_TOKEN,DOLBY_GLYPH)
+    if not value.strip() or len(value)>limit or any(ord(c)<32 or ord(c)>126 for c in value.replace(DOLBY_GLYPH,"")):
+        raise ValueError(f"Names must contain 1–{limit} display characters: printable ASCII or the [DD] Dolby glyph pair")
     return value.rstrip()
 
 def normal_display(display, name, width=14):
@@ -182,7 +191,7 @@ class Manager:
         if text!=self.last_status: self.log(text); self.last_status=text
     def discover(self,r,host):
         try:
-            raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(raw[raw.index("<"):])
+            raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(glyph_text(raw[raw.index("<"):]))
             model=root.find(".//model")
             if model is not None and model.text: self.status["model"]=model.text
             with self.store.lock:
@@ -190,7 +199,7 @@ class Manager:
                 for el in root.findall(".//selector"):
                     id=el.get("id","").upper(); name=el.get("name")
                     if id in self.store.inputs and name and self.store.inputs[id]["original_name"] is None:
-                        self.store.inputs[id]["original_name"]=name.strip(); changed=True
+                        self.store.inputs[id]["original_name"]=name.replace(DOLBY_TOKEN,DOLBY_GLYPH).strip(); changed=True
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
@@ -209,7 +218,7 @@ class Manager:
         r.rename(id,target,field)
         with self.store.lock:
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
-        self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
+        self.log(f"Input {id}: {glyph_text(current)!r} -> {glyph_text(target)!r} (verified)"); return True
     def poll(self):
         cfg=self.store.snapshot(); settings=cfg["settings"]
         if not settings["host"]: self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
