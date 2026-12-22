@@ -6,6 +6,45 @@ on:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.scope.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine publication scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$BEFORE" =~ ^0+$ ]]; then
+            BEFORE=$(git hash-object -t tree /dev/null)
+          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch origin "$BEFORE"
+          fi
+          changed=$(mktemp)
+          trap 'rm -f "$changed"' EXIT
+          git diff --no-renames --name-only -z "$BEFORE" "$AFTER" > "$changed"
+          publish=false
+          while IFS= read -r -d '' path; do
+            printf 'Changed: %s\n' "$path"
+            case "$path" in
+              docs/*|tests/*|.github/*|*.md|.gitignore) ;;
+              *) publish=true ;;
+            esac
+          done < "$changed"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Docker publication required: $publish"
   test:
     runs-on: ubuntu-latest
     steps:
@@ -48,7 +87,8 @@ jobs:
           curl -fsS -u admin:smoke-test-new-password http://127.0.0.1:18080/api/state >/dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin http://127.0.0.1:18080/api/state)" = 401
   publish:
-    needs: test
+    needs: [test, changes]
+    if: needs.changes.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
