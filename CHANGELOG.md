@@ -1,0 +1,23 @@
+# Changelog
+
+- 0.2.15: consolidated Input Management and Audio Mappings row-action help into a single Actions column tooltip; individual feature help remains unchanged.
+- 0.2.14: linked the OCD icon and banner to GitHub, renamed Display Priority to Display Type, and added mutually exclusive adjustable input-name and display-type timers.
+- 0.2.13: optional Docker Engine installation in Linux CLI scripts, Windows Docker Desktop installer, and individual WebUI feature help buttons, and hide the internal display-width and name-limit settings. No receiver naming or menu-protection algorithm changes.
+- 0.2.12 preview: add dashboard Power On/Off and main-zone input selection, with receiver-confirmed status and automatic rename safeguards unchanged.
+
+- 0.2.11 preview: replace automatic no-audio restoration with the optional Show original name before switching setting, off by default. When enabled, show the saved original name for one second before applying a changed alias; retain menu protection and avoid unchanged-name writes.
+
+- 0.2.10 preview: revise all built-in audio mapping defaults to fit the nine-character display. Existing current-release mappings remain untouched until Restore Defaults is selected.
+
+- 0.2.9 preview: automatic naming proceeds on the first normal display evaluation, including immediately after menu exit, with live pre-write safety checks retained.
+
+- 0.2.8 preview: remove right-padding from every name write and remove its WebUI option. Busy-display logs show the actual receiver display text. Menu protection remains unchanged.
+
+- 0.2.7 preview: persistent receiver-pushed events, no periodic status polling, true network-disconnecting Pause, and menu suspension until a normal display update. Push coverage on actual hardware remains unverified.
+- 0.2.5 preview: temporary tests and Resume cancellation, explicit operation status, two stable readings and final menu/audio checks, and a 10-second no-audio restoration grace period. Remote activity between a final query and rename cannot be ruled out.
+- 0.2.4 preview: updated supplied default labels, factory-name columns, padding option, bulk save, per-row Test, expandable help, and Pure Audio exclusion. Back up existing mappings before updating unchanged defaults; preserve custom labels. Display mode is now WebUI-only.
+- 0.2.3 preview: 41 canonical TX-RZ50 listening modes, 18 canonical codecs, strict alias matching, removal of glyph injection, legacy mapping backup and migration, and safe glyph-name recovery.
+- 0.2.2 preview: optional native Dolby glyph insertion, safe WebUI representation, physical character counting, and glyph-aware name validation.
+- 0.2.1 preview: canonical ONKYO_IP and WEBUI_PORT variables, optional advanced ONKYO_PORT, legacy variable compatibility, configurable WebUI port examples, and Unraid UID 99 / GID 100 defaults.
+- 0.2.0 preview: persistent WebUI authentication, default admin/admin, authentication editor, PUID/PGID/UMASK runtime support, optional dedicated-IP Compose example, updated Unraid template.
+- 0.1.0 preview: eISCP rename and readback, immediate five-second polling, no-audio restoration, listening mode/codec mapping, clipped-display guard, Dracula management UI, persistent optional configuration, Docker and Unraid packaging.
