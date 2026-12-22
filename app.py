@@ -568,6 +568,7 @@ class Manager:
             try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
             except ValueError: display=""
             self.status["display"]=display
+            self.status["display_hex"]=value.upper()
             if settings["paused"] and not self.manual_work():
                 self.menu_busy=False
                 self.note("Paused; monitoring receiver updates","paused"); return
@@ -587,7 +588,7 @@ class Manager:
             self.power_off=value=="00"
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
-                self.status.update(active=None,display="",audio_format="",listening_mode="",output_channels="")
+                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
                 self.menu_busy=False
                 self.original_transition=None
                 self.brief_seen=None
@@ -833,7 +834,9 @@ class Manager:
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
-        try: self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
+        try:
+            self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
+            if pushed: self.status["display_hex"]=r.values.get("FLD","")[3:].upper()
         except Exception: self.status["display"]=""
         if settings["paused"] and not self.manual_work():
             self.note("Paused; monitoring receiver updates","paused"); return
@@ -1025,6 +1028,8 @@ class Manager:
                 if generation!=seen_generation:
                     seen_generation=generation
                     if not self.menu_busy and not self.power_off:
+                        if not settings["paused"]:
+                            transport.names.clear()
                         self.reset_observation(); self.schedule_event(now)
                 # Wake on an incoming frame or the next genuinely required
                 # deadline. Drain queued frames before acting on audio so a
