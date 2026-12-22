@@ -98,6 +98,35 @@ Use only one of the Docker CLI, Compose, or Unraid installation methods for the 
 
 Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore pauses automatic renaming; use Resume in the header to resume. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
 
+### WebUI screenshots
+
+Screenshots from OCD 0.2.14 on a TX-RZ50. Local addresses and the login name have been removed for privacy.
+
+**Dashboard**
+
+![OCD dashboard](docs/screenshots/dashboard.webp)
+
+<details>
+<summary>Input Management, Audio Mappings, Settings and Live Logs</summary>
+
+**Input Management**
+
+![OCD input management](docs/screenshots/input-management.webp)
+
+**Audio Mappings**
+
+![OCD audio mappings](docs/screenshots/audio-mappings.webp)
+
+**Settings**
+
+![OCD settings](docs/screenshots/settings.webp)
+
+**Live Logs**
+
+![OCD live logs](docs/screenshots/live-logs.webp)
+
+</details>
+
 ## Authentication
 
 Authentication is enabled by default with **admin / admin** on initial startup. Change these credentials immediately in Settings → WebUI authentication; do not expose OCD directly to the internet. Set `REQUIRE_AUTH=False` to disable it on first initialization. Environment variables initialize authentication only if `/config/auth.json` does not exist; saved values take precedence thereafter.
