@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.12.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.13.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -44,7 +44,11 @@ Macvlan requires a supported Linux host and LAN interface. The container uses it
 
 ## Docker CLI installation (without Compose)
 
-Download either standalone Bash script from this repository and run it on the Docker host. Both prompt for a **dedicated absolute host configuration directory** (for example `/opt/ocd/config`), the receiver IP/hostname (or leave blank to configure in the WebUI), and PUID/PGID. They bind-mount the selected directory to `/config`, pull `lamb0985/ocd:latest`, and create the container with `--restart unless-stopped`. They will not remove or replace an existing container named `ocd`.
+Download the standalone script for your operating system and run it on the computer that will host OCD. The scripts can optionally install Docker if it is missing. They prompt for a **dedicated absolute host configuration directory** (for example `/opt/ocd/config`), the receiver IP/hostname (or leave blank to configure in the WebUI), and PUID/PGID. They bind-mount the selected directory to `/config`, pull `lamb0985/ocd:latest`, and create the container with `--restart unless-stopped`. They will not remove or replace an existing container named `ocd`.
+
+### Linux: Docker is not installed yet?
+
+If either Bash script detects that Docker is missing, it offers to install Docker Engine using [Docker's official convenience installer](https://docs.docker.com/get-docker/engine/). Answer Yes to install it and start the Docker service, or No to stop without installing anything. Automatic installation is limited to supported conventional Ubuntu, Debian and Fedora hosts with systemd; it requires root or sudo plus curl or wget. For production machines, immutable distributions, Unraid and other appliances, follow [Docker's official installation instructions](https://docs.docker.com/engine/install/) or your platform's documentation instead. Existing Docker installations are not upgraded or replaced. If your account cannot access Docker, the script can try sudo with your consent; it does not change group membership.
 
 ### Standard bridge network
 
@@ -66,14 +70,28 @@ bash docker-run-macvlan.sh
 
 In addition to your config directory, enter the Linux host's parent LAN interface, IPv4 subnet, gateway, and an **unused local IPv4 address for OCD** in that subnet. Reserve or exclude that IP from your DHCP pool before continuing; Docker cannot reliably identify addresses already in use by other LAN devices. The script creates the selected macvlan network if needed or reuses an exactly matching network. Open OCD's dedicated IP on the chosen WebUI port (default 8080); no host port mapping is needed. Use another LAN device if the Docker host cannot directly reach the macvlan container.
 
-Use only one of the Docker CLI, Compose, or Unraid installation methods for the same receiver. Both CLI scripts display their output and copy it to the clipboard when a supported clipboard is available. Default authentication is admin/admin; change it immediately in the WebUI. The scripts also accept the environment variables UMASK, TZ, WEBUI_PORT, REQUIRE_AUTH, AUTH_USER, and AUTH_PSWD from the invoking shell; PUID and PGID can be supplied as prompt defaults.
+### Windows (Docker Desktop)
+
+Download [docker-run.ps1](docker-run.ps1) using the GitHub file's download button, then open Windows PowerShell in the download directory and run the script. Review the downloaded script first. If Windows marks it as downloaded, open its file Properties and select Unblock if present. In PowerShell, from the directory containing the script, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\docker-run.ps1
+```
+
+This changes the execution policy only for that PowerShell process, not system-wide. The script displays and copies its installation output.
+
+If Docker is missing, the script offers to install Docker Desktop via Windows Package Manager (WinGet). If WinGet is unavailable, install Docker Desktop from [the official Windows download and setup page](https://docs.docker.com/desktop/setup/install/windows-install/). Follow the Docker Desktop prompts to enable WSL 2 if needed, accept its terms, and restart Windows if requested. Open Docker Desktop and wait for its Linux container engine to start, then continue or rerun the installer. Hardware virtualization and a supported Windows version are required. Docker Desktop licensing may require a paid subscription for larger organizations.
+
+Select a dedicated host directory (the suggested default is `%LOCALAPPDATA%\OCD\config`), enter the receiver address, and choose the host port. Open `http://localhost:8080` (or your chosen port) when the container starts. Keep Docker Desktop running; you can enable its start-at-login setting if you want OCD to start automatically. Windows uses bridge networking only because [macvlan is not supported by Docker Desktop on Windows](https://docs.docker.com/engine/network/drivers/macvlan/). Use a native Linux Docker host for a separate macvlan IP.
+
+Use only one of the Docker CLI, Compose, or Unraid installation methods for the same receiver. All CLI scripts display their output and copy it to the clipboard when a supported clipboard is available. Default authentication is admin/admin; change it immediately in the WebUI. The scripts also accept the environment variables UMASK, TZ, WEBUI_PORT, REQUIRE_AUTH, AUTH_USER, and AUTH_PSWD from the invoking shell; PUID and PGID can be supplied as prompt defaults.
 
 ## WebUI
 
 - Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels. Power On/Off and the main-zone input dropdown send explicit receiver controls on the existing connection, including when automation is paused. Power On requires reachable network standby; if the receiver is disconnected from the network it cannot be powered on by OCD. Unsupported rename sources remain selectable without enabling name writes.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
 - Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Use printable ASCII only; default labels fit the nine-character front-panel space.
-- Settings: receiver IP and port, priority, display width and name limit, optional original-name transition, menu protection, pause/resume.
+- Settings: receiver IP and port, display priority, optional original-name transition, menu protection, pause/resume.
 - Live Logs: filter, copy or download recent application logs.
 - Audio Mappings includes documented factory labels, row Test/Save/Delete, Save All Changes across both categories. Test uses the active input for a 10-second temporary preview without changing the saved pause setting. Press Resume to cancel a queued or running test; cleanup waits for a safe receiver display. Restore Defaults replaces the mapping tables. AAC is retained as requested, but its exact eISCP input-format label is unverified. Factory labels are from [Onkyo TX-RZ50 listening modes](https://support.onkyousa.com/hc/en-us/articles/9649551709332-TX-RZ50-Listening-Modes-and-Descriptions) and manual pp. 188–190.
 - Backup and restore: export or import configuration and reset mappings to defaults.
@@ -217,6 +235,7 @@ Run `python -m unittest discover -s tests -v` from the repo root. The publish wo
 
 ## Changelog
 
+- 0.2.13: optional Docker Engine installation in Linux CLI scripts, Windows Docker Desktop installer, and individual WebUI feature help buttons, and hide the internal display-width and name-limit settings. No receiver naming or menu-protection algorithm changes.
 - 0.2.12 preview: add dashboard Power On/Off and main-zone input selection, with receiver-confirmed status and automatic rename safeguards unchanged.
 
 - 0.2.11 preview: replace automatic no-audio restoration with the optional Show original name before switching setting, off by default. When enabled, show the saved original name for one second before applying a changed alias; retain menu protection and avoid unchanged-name writes.

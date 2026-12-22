@@ -56,6 +56,77 @@ class LaunchScripts(unittest.TestCase):
             commands = [json.loads(line) for line in calls.read_text().splitlines()]
             return result, commands, str(config)
 
+    def test_missing_docker_declined_without_installing(self):
+        for script in ("docker-run.sh", "docker-run-macvlan.sh"):
+            with TemporaryDirectory() as td:
+                # Restrict PATH to the tools needed for logging: even if Docker is
+                # installed on the test runner, the test can never invoke it.
+                root = Path(td)
+                for name in ("tee", "mktemp", "rm"):
+                    from shutil import which
+                    (root / name).symlink_to(which(name))
+                env = {**os.environ, "PATH": str(root)}
+                result = subprocess.run(["/bin/bash", str(ROOT / script)], input="no\n",
+                                        text=True, capture_output=True, env=env, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Docker installation declined", result.stdout)
+                self.assertIn("No changes made", result.stdout)
+
+    def test_missing_docker_opt_in_with_simulated_installer(self):
+        from shutil import which
+        for script, mac in (("docker-run.sh", False), ("docker-run-macvlan.sh", True)):
+            with TemporaryDirectory() as td:
+                root = Path(td)
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                for name in ("tee", "mktemp", "rm", "mkdir", "uname", "sh", "python3", "cp"):
+                    (bin_dir / name).symlink_to(which(name))
+                def fake(name, body):
+                    p = bin_dir / name
+                    p.write_text("#!/bin/sh\n" + body + "\n")
+                    p.chmod(0o755)
+                mock = root / "mock-docker"
+                mock.write_text(MOCK_DOCKER)
+                mock.chmod(0o755)
+                fake("sudo", 'if [ "$1" = -v ]; then exit 0; fi; exec "$@"')
+                fake("grep", "exit 1")
+                fake("systemctl", 'echo "$*" > "$SYSTEMCTL_CALLS"')
+                fake("curl", 'for last do :; done; cp "$MOCK_INSTALLER" "$last"')
+                installer = root / "installer"
+                installer.write_text('cp "$MOCK_DOCKER" "$MOCK_BIN/docker"\n')
+                # Replace only system-platform probes in the temporary copy;
+                # no real installer, service manager or sudo will be invoked.
+                os_release = root / "os-release"
+                os_release.write_text("ID=debian\n")
+                launcher = root / script
+                launcher.write_text((ROOT / script).read_text()
+                    .replace("/etc/os-release", str(os_release))
+                    .replace("/run/systemd/system", str(root))
+                    .replace("/run/ostree-booted", str(root / "not-present")))
+                config, calls, service = root / "config", root / "calls", root / "service"
+                env = {**os.environ, **STANDARD_ENV, "PATH": str(bin_dir),
+                       "DOCKER_CALLS": str(calls), "SYSTEMCTL_CALLS": str(service),
+                       "MOCK_DOCKER": str(mock), "MOCK_BIN": str(bin_dir), "MOCK_INSTALLER": str(installer)}
+                answers = ["yes", str(config), "", "", ""]
+                answers += ["eth0", "192.0.2.0/24", "192.0.2.1", "192.0.2.10", "", "", "yes"] if mac else ["8080"]
+                result = subprocess.run(["/bin/bash", str(launcher)], input="\n".join(answers)+"\n",
+                                        env=env, text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(service.read_text().strip(), "enable --now docker")
+                commands = [json.loads(x) for x in calls.read_text().splitlines()]
+                self.assertTrue(any(x[0] == "run" for x in commands))
+
+    def test_windows_environment_parity(self):
+        script = (ROOT / "docker-run.ps1").read_text()
+        for name in STANDARD_ENV:
+            self.assertIn(name + "=", script)
+        self.assertIn("Docker.DockerDesktop", script)
+        self.assertIn("Confirm-Yes", script)
+        self.assertIn("Set-Clipboard", script)
+        self.assertIn("clip.exe", script)
+        self.assertIn("'--network','bridge'", script)
+        self.assertIn(":/config", script)
+
     def test_bridge(self):
         result, commands, config = self.launch("docker-run.sh")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

@@ -18,8 +18,8 @@ assert.equal(pending().listening_modes.Stereo,"New");
 assert.equal(pending().audio_codecs.PCM,"PCM test");
 `,context);
 const mappingView=source.slice(source.indexOf('if(page==="mappings")'),source.indexOf('if(page==="settings")'));
-assert(mappingView.indexOf("<th>Factory Name</th>") < mappingView.indexOf("<th>Custom Name</th>"));
-assert(mappingView.indexOf("<th>Custom Name</th>") < mappingView.indexOf("<th>Characters</th>"));
+assert(mappingView.indexOf("<th>Factory Name") < mappingView.indexOf("<th>Custom Name"));
+assert(mappingView.indexOf("<th>Custom Name") < mappingView.indexOf("<th>Characters"));
 assert(mappingView.indexOf('test-map') < mappingView.indexOf('save-map'));
 assert(mappingView.indexOf('save-map') < mappingView.indexOf('delete-map'));
 assert(!source.includes('Add Padding to Names'));
@@ -72,3 +72,13 @@ vm.runInContext(controlFn+
 assert(source.includes('post("receiver-control",{action:"power",value:"on"})'));
 assert(source.includes('post("receiver-control",{action:"input",value})'));
 console.log("PASS: dashboard power and input controls");
+
+assert(!source.includes("section-help"));
+assert(source.includes('help("Display priority"'));
+assert(!source.includes('Physical display width'));
+assert(!source.includes('f.display_width'));
+assert(!source.includes('Input name limit'));
+assert(!source.includes('f.name_limit'));
+assert(source.includes("Save All Changes','Saves pending edits"));
+assert(source.includes("aria-expanded"));
+console.log("PASS: per-feature help and hidden internal display width");

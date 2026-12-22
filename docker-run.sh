@@ -4,9 +4,74 @@ set -euo pipefail
 
 fail() { printf 'Error: %s\n' "$*" >&2; return 1; }
 
+# Use sudo only with explicit approval; never add users to the docker group.
+docker_prefix=()
+docker() { command "${docker_prefix[@]}" docker "$@"; }
+
+install_docker() {
+    printf '%s\n' "Docker is not installed. This optional step installs Docker Engine system-wide."
+    printf '%s\n' "It uses Docker's official convenience installer and requires administrator access."
+    printf '%s\n' "For production or appliance systems, install Docker using your platform's supported method instead."
+    read -r -p "Install Docker now? [y/N]: " answer
+    [[ "${answer,,}" == y || "${answer,,}" == yes ]] || fail "Docker installation declined. No changes made."
+
+    [[ "$(uname -s)" == Linux && -r /etc/os-release ]] ||
+        fail "Automatic installation requires a supported Linux distribution. See https://docs.docker.com/get-docker/"
+    (
+        . /etc/os-release
+        case "${ID:-}" in
+            ubuntu|debian|fedora) ;;
+            *) fail "Automatic installation is not supported on ${PRETTY_NAME:-this system}. See https://docs.docker.com/engine/install/" ;;
+        esac
+    )
+    [[ ! -e /run/ostree-booted && -d /run/systemd/system ]] ||
+        fail "Automatic installation requires a conventional systemd Linux host (not an immutable OS or appliance)."
+    if grep -qi microsoft /proc/sys/kernel/osrelease; then
+        fail "For Windows/WSL, use docker-run.ps1 and Docker Desktop instead."
+    fi
+
+    admin=()
+    if (( EUID != 0 )); then
+        command -v sudo >/dev/null || fail "Administrator access (sudo) is required."
+        admin=(sudo)
+        sudo -v
+    fi
+    command -v systemctl >/dev/null || fail "systemctl is unavailable."
+    (
+        installer=$(mktemp)
+        trap 'rm -f -- "$installer"' EXIT
+        if command -v curl >/dev/null; then
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' https://get.docker.com --output "$installer"
+        elif command -v wget >/dev/null; then
+            wget --https-only -O "$installer" https://get.docker.com
+        else
+            fail "Install curl or wget first, or install Docker manually."
+        fi
+        "${admin[@]}" sh "$installer"
+    )
+    "${admin[@]}" systemctl enable --now docker
+    type -P docker >/dev/null || fail "Docker installation did not provide a CLI. Open a fresh terminal and retry."
+}
+
+ensure_docker() {
+    if ! type -P docker >/dev/null; then
+        install_docker
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        if (( EUID != 0 )) && command -v sudo >/dev/null; then
+            printf '%s\n' "Docker is installed but your account cannot currently access its daemon."
+            read -r -p "Try Docker with sudo for this installation? [y/N]: " answer
+            if [[ "${answer,,}" == y || "${answer,,}" == yes ]]; then
+                sudo -v
+                docker_prefix=(sudo)
+            fi
+        fi
+        docker info >/dev/null || fail "Cannot access the Docker daemon. Start Docker and retry."
+    fi
+}
+
 prepare() {
-    command -v docker >/dev/null || fail "Docker is not installed."
-    docker info >/dev/null || fail "Cannot access the Docker daemon."
+    ensure_docker
     if docker container inspect ocd >/dev/null 2>&1; then
         fail "A container named ocd already exists. Use only one installation method; back up your configuration before replacing it."
     fi
