@@ -128,16 +128,23 @@ class TestPush(unittest.TestCase):
                 self.assertEqual([x for x in avr.commands if x.startswith("sNMCSL")],["sNMCSLBD NMStereo","sNMCSLBD NMDirect"])
                 with s.lock:
                     s.settings["paused"]=True;m.stop_communication()
-                self.assertTrue(wait_for(lambda:avr.conn is None))
-                count=len(avr.commands)
+                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
+                writes=[c for c in avr.commands if c.startswith("sNMCSL")]
+                avr.name="External";avr.push(avr.display())
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,";avr.push(avr.audio)
+                avr.push("MVL25")
+                self.assertTrue(wait_for(lambda:m.status["display"].startswith("External") and m.status["listening_mode"]=="Stereo" and m.status["volume"]=="25"))
                 time.sleep(.6)
-                self.assertEqual(len(avr.commands),count,"paused should send zero commands")
+                self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],writes)
+                self.assertEqual(avr.name,"External")
                 self.assertEqual(avr.connections,1)
-                self.assertFalse(m.status["connected"])
+                self.assertTrue(m.status["connected"])
+                avr.name="Direct";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["display"].startswith("Direct")))
                 with s.lock:
                     s.settings["paused"]=False;m.cancel_tests()
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
-                self.assertEqual(avr.connections,2)
+                self.assertEqual(avr.connections,1)
             finally:
                 stop.set()
                 worker.join(3)
@@ -227,7 +234,7 @@ class TestPush(unittest.TestCase):
                 avr.push(avr.audio)
                 self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
                 with s.lock:s.settings["paused"]=True;m.stop_communication()
-                self.assertTrue(wait_for(lambda:avr.conn is None))
+                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
                 time.sleep(1.2)
                 self.assertEqual(avr.name,"Stereo")
                 with s.lock:s.settings["paused"]=False;m.cancel_tests()
@@ -289,27 +296,29 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(avr.power,"00")
                 with s.lock:
                     s.settings["paused"]=True;m.stop_communication()
-                self.assertTrue(wait_for(lambda:avr.conn is None))
+                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
                 avr.menu=None
                 control("power","on")
                 self.assertTrue(wait_for(lambda:avr.power=="01" and not m.control_request))
-                self.assertTrue(wait_for(lambda:avr.conn is None))
+                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
                 self.assertTrue(s.settings["paused"])
                 self.assertEqual([c for c in avr.commands if c in ("PWR00","PWR01","SLI10","SLI2B")],["PWR01","SLI2B","SLI10","PWR00","PWR01"])
             finally:
                 stop.set();worker.join(3);avr.close()
 
-    def test_initial_pause_never_connects(self):
+    def test_initial_pause_monitors_without_renaming(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
             s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300,paused=True)
             m=Manager(s);stop=threading.Event()
             t=threading.Thread(target=m.run,args=(stop,),daemon=True);t.start()
             try:
-                time.sleep(.6)
-                self.assertEqual(avr.connections,0)
-                self.assertEqual(avr.commands,[])
-                self.assertFalse(m.status["connected"])
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                self.assertEqual(avr.connections,1)
+                avr.name="External";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["display"].startswith("External")))
+                self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],[])
+                self.assertTrue(m.status["connected"])
             finally:
                 stop.set();t.join(2);avr.close()
 
