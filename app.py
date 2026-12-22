@@ -476,16 +476,15 @@ class Manager:
         self.reset_observation()
         self.note("Paused" if self.store.settings["paused"] else "Resume requested; waiting for a safe receiver reading","paused" if self.store.settings["paused"] else "settling")
     def stop_communication(self):
-        # Caller holds store.lock. Preview cleanup is deferred until Resume.
+        # Caller holds store.lock. Keep monitoring; preview cleanup is deferred until Resume.
         self.cancel_tests()
         self.control_request=None
         while not self.actions.empty():
             try: self.actions.get_nowait()
             except queue.Empty: break
-        transport=self.transport
-        if transport is not None: transport.close()
-        self.status["connected"]=False
-        self.note("Paused; receiver connection closed","paused")
+        self.menu_busy=False
+        self.event_due=None
+        self.note("Paused; monitoring receiver updates","paused")
 
     def manual_work(self):
         return self.control_request is not None or self.pending_test is not None or not self.actions.empty() or (
@@ -569,6 +568,9 @@ class Manager:
             try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
             except ValueError: display=""
             self.status["display"]=display
+            if settings["paused"] and not self.manual_work():
+                self.menu_busy=False
+                self.note("Paused; monitoring receiver updates","paused"); return
             if settings["menu_protection"] and inputs.get(self.status.get("active"),{}).get("current_name"):
                 if not self.pushed_display_normal(display,settings,inputs):
                     self.menu_busy=True; self.event_due=None; self.reset_observation()
@@ -804,14 +806,12 @@ class Manager:
         settings=cfg["settings"]
         if not settings["host"]:
             self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
-        if settings["paused"] and not self.manual_work():
-            self.status["connected"]=False; self.note("Paused; receiver connection closed","paused"); return
         if r is None: r=Receiver(settings["host"],settings["port"])
         # Check the display first in push mode. Do not send status/name commands
         # while a known active input's display is occupied by a receiver menu.
         first_display=None; observed_current=None
         pushed=isinstance(r,PushReceiver)
-        if pushed and settings["menu_protection"]:
+        if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
             first_display=r.observed_display()
             active_known=self.status.get("active")
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
@@ -819,7 +819,7 @@ class Manager:
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
-        if pushed and settings["menu_protection"]:
+        if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
             self.status["active"]=active
             if active not in SELECTORS:
                 self.note("Unsupported active input"); return
@@ -835,6 +835,8 @@ class Manager:
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try: self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
         except Exception: self.status["display"]=""
+        if settings["paused"] and not self.manual_work():
+            self.note("Paused; monitoring receiver updates","paused"); return
         if self.identity!=settings["host"]:
             self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation(); self.discover(r,settings["host"])
         now=time.monotonic()
@@ -990,14 +992,14 @@ class Manager:
                 transport=self.transport
             now=time.monotonic()
             wanted=(settings["host"],settings["port"])
-            if not wanted[0] or (settings["paused"] and not manual):
+            if not wanted[0]:
                 if transport:
                     transport.close()
                     with self.store.lock:
                         if self.transport is transport: self.transport=None
                 address=None; self.event_due=None; self.event_budget=0
                 self.status["connected"]=False
-                self.note("Paused; receiver connection closed","paused") if settings["paused"] else self.note("Set receiver IP in Settings")
+                self.note("Set receiver IP in Settings")
                 time.sleep(0.25); continue
             if transport and (transport.closed or wanted!=address):
                 transport.close()
@@ -1010,8 +1012,6 @@ class Manager:
                         time.sleep(min(0.25,retry_at-now)); continue
                     transport=PushReceiver(*wanted)
                     with self.store.lock:
-                        if self.store.settings["paused"] and not self.manual_work():
-                            transport.close(); continue
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
                     self.status.update(active=None,power="unknown")
@@ -1068,8 +1068,7 @@ class Manager:
                 address=None; self.event_due=None; self.event_budget=0; self.reset_observation()
                 self.status["connected"]=False
                 self.status["power"]="unknown"
-                if paused: self.note("Paused; receiver connection closed","paused")
-                else: self.note("Receiver communication: "+str(e),"disconnected")
+                self.note("Receiver communication: "+str(e),"disconnected")
                 retry_at=time.monotonic()+(0 if intentionally_closed else 5)
         if self.transport: self.transport.close(); self.transport=None
     def snapshot(self):
