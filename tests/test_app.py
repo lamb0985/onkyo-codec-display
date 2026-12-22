@@ -43,7 +43,7 @@ class TestOCD(unittest.TestCase):
             self.assertNotIn("add_padding",s.settings)
             self.assertEqual(json.loads((d/"mappings-pre-0.2.4.json").read_text()),old)
             self.assertEqual(Store(d).mappings,s.mappings)
-    def test_current_saved_maps_preserved_and_readme_matches_defaults(self):
+    def test_current_saved_maps_preserved_and_guide_matches_defaults(self):
         import copy,json
         with TemporaryDirectory() as td:
             d=Path(td)
@@ -55,10 +55,9 @@ class TestOCD(unittest.TestCase):
             del saved["listening_modes"]["Stereo"]
             initial.save("mappings.json",saved)
             self.assertEqual(Store(d).mappings,saved)
-        readme=(Path(__file__).resolve().parents[1]/"README.md").read_text()
-        section=readme.split("## Default audio mappings",1)[1].split("## Behavior and limitations",1)[0]
+        section=(Path(__file__).resolve().parents[1]/"docs"/"AUDIO_MAPPINGS.md").read_text(encoding="utf-8")
         for kind,heading in (("listening_modes","Listening Modes"),("audio_codecs","Audio Codecs")):
-            table=section.split("### "+heading,1)[1].split("### ",1)[0]
+            table=section.split("## "+heading+"\n",1)[1].split("\n## ",1)[0]
             rows=[line.strip("|").split("|") for line in table.splitlines() if line.startswith("| ")][1:]
             self.assertEqual({k.strip():v.strip() for k,v in rows},DEFAULT_MAPS[kind])
     def test_pure_audio_no_rename(self):
