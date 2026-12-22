@@ -22,7 +22,8 @@ services:
       PUID: "1000"
       PGID: "100"
       UMASK: "002"
-      ONKYO_IP: "192.168.1.100"
+      TZ: "UTC"
+      ONKYO_IP: "" # Set here or in WebUI Settings
       WEBUI_PORT: "8080"
       REQUIRE_AUTH: "True"
       AUTH_USER: "admin"
@@ -31,19 +32,19 @@ services:
       - ./config:/config
 ```
 
-Replace the example address with your receiver's address. To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. For every installation method, select a dedicated persistent host directory and mount it at `/config`. Replace `./config` in Compose or the Config host path in the Unraid template with your chosen directory. Reuse that same directory when updating OCD; removing an unmounted container discards its settings and original-name backups.
+Set ONKYO_IP to your receiver's address or leave it blank and configure it in the WebUI. Set TZ to your preferred timezone (UTC by default). To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](compose.yaml) and the [Unraid template](ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. For every installation method, select a dedicated persistent host directory and mount it at `/config`. Replace `./config` in Compose or the Config host path in the Unraid template with your chosen directory. Reuse that same directory when updating OCD; removing an unmounted container discards its settings and original-name backups.
 
 ## Dedicated LAN IP (optional)
 
 Use [compose.macvlan.yaml](compose.macvlan.yaml) instead of the bridge Compose file when OCD must have a distinct LAN IP, such as when Home Assistant and OCD share a host and their receiver connections interfere.
 
-Edit the network settings directly in the Compose file: `ONKYO_IP` (example 192.168.1.95), `ipv4_address` (example 192.168.1.96; choose an unused IP outside the DHCP allocation range), `parent` (example eno1), `subnet` (example 192.168.1.0/24), and `gateway` (example 192.168.1.1). Adapt these example values to your environment and do not deploy both Compose files at once. No separate environment substitutions are required.
+Edit the network settings directly in the Compose file: `ONKYO_IP` (optional receiver address; can also be set in the WebUI), `ipv4_address` (example 192.168.1.96; choose an unused IP outside the DHCP allocation range), `parent` (example eno1), `subnet` (example 192.168.1.0/24), and `gateway` (example 192.168.1.1). Adapt these example values to your environment and do not deploy both Compose files at once. No separate environment substitutions are required.
 
 Macvlan requires a supported Linux host and LAN interface. The container uses its own address and WEBUI_PORT (8080 by default; set WEBUI_PORT to another port if desired), so an existing service on the host's port 8080 is not a conflict. Host-to-container connectivity is normally isolated with Macvlan; use another LAN client to access the WebUI or configure host-side connectivity separately. No published port is required.
 
 ## Docker CLI installation (without Compose)
 
-Download either standalone Bash script from this repository and run it on the Docker host. Both prompt for a **dedicated absolute host configuration directory** (for example `/opt/ocd/config`), the receiver IP/hostname, and PUID/PGID. They bind-mount the selected directory to `/config`, pull `lamb0985/ocd:latest`, and create the container with `--restart unless-stopped`. They will not remove or replace an existing container named `ocd`.
+Download either standalone Bash script from this repository and run it on the Docker host. Both prompt for a **dedicated absolute host configuration directory** (for example `/opt/ocd/config`), the receiver IP/hostname (or leave blank to configure in the WebUI), and PUID/PGID. They bind-mount the selected directory to `/config`, pull `lamb0985/ocd:latest`, and create the container with `--restart unless-stopped`. They will not remove or replace an existing container named `ocd`.
 
 ### Standard bridge network
 
@@ -65,7 +66,7 @@ bash docker-run-macvlan.sh
 
 In addition to your config directory, enter the Linux host's parent LAN interface, IPv4 subnet, gateway, and an **unused local IPv4 address for OCD** in that subnet. Reserve or exclude that IP from your DHCP pool before continuing; Docker cannot reliably identify addresses already in use by other LAN devices. The script creates the selected macvlan network if needed or reuses an exactly matching network. Open OCD's dedicated IP on the chosen WebUI port (default 8080); no host port mapping is needed. Use another LAN device if the Docker host cannot directly reach the macvlan container.
 
-Use only one of the Docker CLI, Compose, or Unraid installation methods for the same receiver. Both CLI scripts display their output and copy it to the clipboard when a supported clipboard is available. Initial authentication is admin/admin; change it immediately in the WebUI.
+Use only one of the Docker CLI, Compose, or Unraid installation methods for the same receiver. Both CLI scripts display their output and copy it to the clipboard when a supported clipboard is available. Default authentication is admin/admin; change it immediately in the WebUI. The scripts also accept the environment variables UMASK, TZ, WEBUI_PORT, REQUIRE_AUTH, AUTH_USER, and AUTH_PSWD from the invoking shell; PUID and PGID can be supplied as prompt defaults.
 
 ## WebUI
 
@@ -99,23 +100,28 @@ The file contains plaintext credentials and is restricted to permission 0600. Ke
 
 ## Environment variables
 
-Environment values provide initial defaults. Settings persisted in /config take precedence on restarts. Choose Listening mode or Audio codec in WebUI Settings → Display priority; the Docker DISPLAY_MODE option has been removed.
+All five deployment templates use the same nine environment variables below. Settings persisted in /config take precedence on restarts, except runtime variables such as WEBUI_PORT, TZ, PUID, PGID and UMASK. Choose Listening mode or Audio codec in WebUI Settings → Display priority; the Docker DISPLAY_MODE option has been removed.
 
 | Variable | Default | Description |
 |---|---|---|
-| PUID | 1000 | UID used to run the application and own its config files |
+| PUID | 1000 (99 on Unraid) | UID used to run the application and own its config files |
 | PGID | 100 | GID used to run the application and own its config files |
 | UMASK | 002 | Octal file creation mask; auth.json is always 0600 |
+| TZ | UTC | Log timezone; change to your preferred timezone |
 | ONKYO_IP | empty | Receiver IP/hostname; configure in UI if not set |
-| ONKYO_PORT | 60128 | Optional advanced eISCP TCP port; normally leave unchanged |
-| SHOW_ORIGINAL_BEFORE_SWITCH | False | Show the saved original input name for one second before applying a changed audio alias |
-| MENU_PROTECTION | True | Suppress writes during unrecognized front-panel displays |
-| NAME_LIMIT | 10 | Storage limit for ASCII names; nine characters are visible on the receiver |
 | WEBUI_PORT | 8080 | WebUI listening port; match the container-side mapping in bridge mode |
 | REQUIRE_AUTH | True | Initial HTTP Basic authentication setting |
 | AUTH_USER | admin | Authentication user |
 | AUTH_PSWD | admin | Initial password; change immediately |
-| TZ | runtime default | Log timezone |
+
+The following advanced initial-default variables remain supported for backwards compatibility, but are omitted from all deployment templates. Configure them in WebUI Settings instead:
+
+| Variable | Built-in default | Purpose |
+|---|---|---|
+| ONKYO_PORT | 60128 | Receiver eISCP TCP port |
+| SHOW_ORIGINAL_BEFORE_SWITCH | False | Show the saved original input name for one second before a changed alias |
+| MENU_PROTECTION | True | Suppress writes while the receiver display is occupied |
+| NAME_LIMIT | 10 | Storage limit; nine characters are visible on the receiver |
 
 Legacy ONKYOIP, ONKYOPORT, RECEIVER_IP and WEB_PORT variables remain supported when the corresponding new variable is absent. WEBUI_PORT is read at every startup; receiver settings stored in /config take precedence over environment defaults.
 

@@ -9,15 +9,12 @@ services:
       PUID: "1000"
       PGID: "100"
       UMASK: "002"
-      ONKYO_IP: "192.168.1.100"
+      TZ: "UTC"
+      ONKYO_IP: "" # Set here or in WebUI Settings
       WEBUI_PORT: "8080"
-      SHOW_ORIGINAL_BEFORE_SWITCH: "False"
-      MENU_PROTECTION: "True"
-      NAME_LIMIT: "10"
       REQUIRE_AUTH: "True"
       AUTH_USER: "admin"
       AUTH_PSWD: "admin"
-      TZ: "America/New_York"
     volumes:
       - ./config:/config
 

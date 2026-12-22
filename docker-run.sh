@@ -15,9 +15,9 @@ prepare() {
     read -r -p "Absolute host config directory: " config_dir
     [[ "$config_dir" == /* && "$config_dir" != / && "$config_dir" != *:* ]] ||
         fail "Enter a dedicated absolute directory path (not / or a path containing a colon)."
-    read -r -p "Onkyo receiver IP or hostname: " receiver
-    [[ -n "$receiver" && "$receiver" != *[[:space:]]* ]] ||
-        fail "Enter the receiver IP or hostname."
+    read -r -p "Onkyo receiver IP or hostname [configure in WebUI if blank]: " receiver
+    [[ "$receiver" != *[[:space:]]* ]] ||
+        fail "Enter a valid receiver IP or hostname, or leave blank."
     read -r -p "PUID [${PUID:-1000}]: " uid
     uid=${uid:-${PUID:-1000}}
     read -r -p "PGID [${PGID:-100}]: " gid
@@ -36,7 +36,8 @@ main() {
     read -r -p "Host WebUI port [8080]: " host_port
     host_port=${host_port:-8080}
     check_port "$host_port"
-    web_port=8080
+    web_port=${WEBUI_PORT:-8080}
+    check_port "$web_port"
 
     mkdir -p -- "$config_dir"
     config_dir=$(cd -- "$config_dir" && pwd -P)
@@ -47,19 +48,17 @@ main() {
         --restart unless-stopped \
         --env "PUID=$uid" \
         --env "PGID=$gid" \
-        --env "UMASK=002" \
+        --env "UMASK=${UMASK:-002}" \
+        --env "TZ=${TZ:-UTC}" \
         --env "ONKYO_IP=$receiver" \
         --env "WEBUI_PORT=$web_port" \
-        --env "SHOW_ORIGINAL_BEFORE_SWITCH=False" \
-        --env "MENU_PROTECTION=True" \
-        --env "NAME_LIMIT=10" \
-        --env "REQUIRE_AUTH=True" \
-        --env "AUTH_USER=admin" \
-        --env "AUTH_PSWD=admin" \
+        --env "REQUIRE_AUTH=${REQUIRE_AUTH:-True}" \
+        --env "AUTH_USER=${AUTH_USER:-admin}" \
+        --env "AUTH_PSWD=${AUTH_PSWD:-admin}" \
         --volume "$config_dir:/config" \
         lamb0985/ocd:latest
     printf 'WebUI: http://<Docker-host-IP>:%s\n' "$host_port"
-    printf '%s\n' "Initial login: admin / admin. Change it in Settings (existing saved credentials take precedence)."
+    printf '%s\n' "Default login: admin / admin unless overridden. Change it in Settings (existing saved credentials take precedence)."
 }
 
 # Display complete output and copy it to a supported local clipboard.

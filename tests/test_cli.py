@@ -1,12 +1,23 @@
 """Exercise the standalone launchers without touching a real Docker daemon."""
 import json
 import os
+import re
+from xml.etree import ElementTree as ET
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+STANDARD_ENV = {
+    "PUID": "1000", "PGID": "100", "UMASK": "002", "TZ": "UTC",
+    "ONKYO_IP": "", "WEBUI_PORT": "8080", "REQUIRE_AUTH": "True",
+    "AUTH_USER": "admin", "AUTH_PSWD": "admin",
+}
+
+def run_environment(args):
+    return dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--env")
+
 
 MOCK_DOCKER = """#!/usr/bin/env python3
 import json, os, sys
@@ -23,7 +34,7 @@ if a[:2] == ["network", "inspect"]:
 """
 
 class LaunchScripts(unittest.TestCase):
-    def launch(self, script, mac=False, confirmation="yes", **extra):
+    def launch(self, script, mac=False, confirmation="yes", receiver="192.0.2.2", **extra):
         with TemporaryDirectory() as td:
             root = Path(td)
             docker = root / "docker"
@@ -32,10 +43,10 @@ class LaunchScripts(unittest.TestCase):
             calls = root / "calls"
             config = root / "chosen config"
             env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
-                   "DOCKER_CALLS": str(calls), "PUID": "1000", "PGID": "100", **extra}
+                   "DOCKER_CALLS": str(calls), **STANDARD_ENV, **extra}
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION"):
                 env.pop(key, None)
-            answers = [str(config), "192.0.2.2", "", ""]
+            answers = [str(config), receiver, "", ""]
             if mac:
                 answers += ["eth0", "192.0.2.0/24", "192.0.2.1", "192.0.2.10", "", "", confirmation]
             else:
@@ -53,7 +64,7 @@ class LaunchScripts(unittest.TestCase):
         self.assertIn("8090:8080", run)
         self.assertIn(config + ":/config", run)
         self.assertIn("lamb0985/ocd:latest", run)
-        self.assertIn("SHOW_ORIGINAL_BEFORE_SWITCH=False", run)
+        self.assertEqual(run_environment(run), {**STANDARD_ENV, "ONKYO_IP": "192.0.2.2"})
 
     def test_macvlan(self):
         result, commands, config = self.launch("docker-run-macvlan.sh", mac=True)
@@ -66,6 +77,27 @@ class LaunchScripts(unittest.TestCase):
         self.assertIn("192.0.2.10", run)
         self.assertIn(config + ":/config", run)
         self.assertNotIn("--publish", run)
+        self.assertEqual(run_environment(run), {**STANDARD_ENV, "ONKYO_IP": "192.0.2.2"})
+
+    def test_template_environment_parity(self):
+        for name in ("compose.yaml", "compose.macvlan.yaml"):
+            contents = (ROOT / name).read_text()
+            values = dict(re.findall(r'^      ([A-Z_]+): "([^"]*)"', contents, re.M))
+            self.assertEqual(values, STANDARD_ENV)
+        unraid = ET.parse(ROOT / "ocd.xml").getroot()
+        values = {item.attrib["Target"]: item.attrib["Default"]
+                  for item in unraid.findall("Config") if item.attrib["Type"] == "Variable"}
+        self.assertEqual(values, {**STANDARD_ENV, "PUID": "99"})
+
+    def test_cli_runtime_overrides_and_blank_receiver(self):
+        for script, mac in (("docker-run.sh", False), ("docker-run-macvlan.sh", True)):
+            overrides = {"UMASK": "027", "TZ": "UTC0", "WEBUI_PORT": "8181",
+                         "REQUIRE_AUTH": "False", "AUTH_USER": "tester", "AUTH_PSWD": "test-only"}
+            result, commands, _ = self.launch(script, mac=mac, receiver="", **overrides)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            run = next(c for c in commands if c[0] == "run")
+            self.assertEqual(run_environment(run), {**STANDARD_ENV, **overrides})
+            if not mac: self.assertIn("8090:8181", run)
 
     def test_macvlan_requires_confirmation(self):
         result, commands, _ = self.launch("docker-run-macvlan.sh", mac=True, confirmation="no")
