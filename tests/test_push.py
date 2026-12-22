@@ -27,13 +27,13 @@ class MockAVR:
         self.stop=threading.Event()
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-        self.menu=None; self.active="10"; self.power="01"
+        self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
 
     def display(self):
-        value=self.menu if self.menu is not None else (self.name if self.active=="10" else "NET").ljust(9)+"-32.0"
+        value=self.menu if self.menu is not None else (self.name if self.active=="10" else self.cable_name if self.active=="01" else "NET").ljust(9)+"-32.0"
         return "FLD"+value.encode().hex()
 
     def push(self,message):
@@ -64,12 +64,15 @@ class MockAVR:
                         elif cmd in ("PWR00","PWR01"):
                             self.power=cmd[3:]; response=cmd
                         elif cmd=="SLIQSTN": response="SLI"+self.active
-                        elif cmd in ("SLI10","SLI2B"):
+                        elif cmd in ("SLI10","SLI2B","SLI01"):
                             self.active=cmd[3:]; response=cmd
                         elif cmd=="IFAQSTN": response=self.audio
                         elif cmd=="FLDQSTN": response=self.display()
                         elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model><selectorlist><selector id="10" name="BD/DVD" value="1" zone="07"/><selector id="2B" name="NET" value="1" zone="07"/><selector id="80" name="Source" value="1" zone="06"/></selectorlist></response>' 
+                        elif cmd=="sNMCQSTNSLCBL": response="sNMCSLCBLNM"+self.cable_name.ljust(13)
                         elif cmd.startswith("sNMCQSTNSL"): response="sNMCSLBD NM"+self.name.ljust(13)
+                        elif cmd.startswith("sNMCSLCBLNM"):
+                            self.cable_name=cmd[len("sNMCSLCBLNM"):].strip(); response=self.display()
                         elif cmd.startswith("sNMCSLBD NM"):
                             self.name=cmd[len("sNMCSLBD NM"):].strip()
                             response=self.display()
@@ -143,7 +146,7 @@ class TestPush(unittest.TestCase):
     def test_optional_original_name_transition(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,show_original_before_switch=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,show_original_before_switch=True,original_name_seconds=2)
             s.inputs["10"].update(original_name="CinemaBox",current_name="Atmos")
             m=Manager(s); stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
@@ -157,7 +160,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.original_transition is None))
                 self.assertEqual([c for t,c in writes()],["sNMCSLBD NMCinemaBox","sNMCSLBD NMStereo"])
-                self.assertGreaterEqual(writes()[1][0]-writes()[0][0],.99)
+                self.assertGreaterEqual(writes()[1][0]-writes()[0][0],1.99)
                 # An unrelated update with the same alias must not trigger a transition.
                 avr.push("IFVHDMI 1,2160p")
                 time.sleep(.5)
@@ -170,7 +173,7 @@ class TestPush(unittest.TestCase):
                 avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
                 avr.push(avr.audio)
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
-                count=len(avr.commands);time.sleep(1.2)
+                count=len(avr.commands);time.sleep(2.2)
                 self.assertEqual(len(avr.commands),count)
                 self.assertEqual(len(writes()),3)
                 avr.menu=None;avr.push(avr.display())
@@ -185,6 +188,74 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.name=="Direct",timeout=.75))
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 self.assertEqual([c for t,c in writes()][4:],["sNMCSLBD NMDirect"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_brief_display_type_once_and_restore(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR();avr.name="CinemaBox"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,show_display_type_briefly=True,display_type_seconds=1)
+            s.inputs["10"].update(original_name="CinemaBox",current_name="CinemaBox")
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            writes=lambda:[(t,c) for t,c in avr.command_times if c.startswith("sNMCSL")]
+            try:
+                self.assertTrue(wait_for(lambda:avr.name=="Atmos" and m.status["operation"]=="display_brief"))
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox" and m.brief_display is None))
+                self.assertGreaterEqual(writes()[1][0]-writes()[0][0],.99)
+                self.assertEqual([c for _,c in writes()],["sNMCSLBD NMAtmos","sNMCSLBD NMCinemaBox"])
+                avr.push(avr.audio);avr.push("IFVHDMI 1,2160p");avr.push("MVL25")
+                time.sleep(.4)
+                self.assertEqual(len(writes()),2,"unchanged alias must not flash again")
+                # Change the alias mid-hold. New duration starts after the new write.
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Direct,7.1 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="Direct"))
+                # Menu protection must defer expiration without sending queries.
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
+                count=len(avr.commands);time.sleep(1.2)
+                self.assertEqual(len(avr.commands),count)
+                self.assertEqual(avr.name,"Direct")
+                avr.menu=None;avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox" and m.brief_display is None))
+                self.assertEqual([c for _,c in writes()][2:],["sNMCSLBD NMStereo","sNMCSLBD NMDirect","sNMCSLBD NMCinemaBox"])
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
+                with s.lock:s.settings["paused"]=True;m.stop_communication()
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                time.sleep(1.2)
+                self.assertEqual(avr.name,"Stereo")
+                with s.lock:s.settings["paused"]=False;m.cancel_tests()
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox" and m.brief_display is None))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                # Turning both off returns to ordinary continuous display.
+                with s.lock:s.settings["show_display_type_briefly"]=False;m.control_generation+=1
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
+                time.sleep(1.2)
+                self.assertEqual(avr.name,"Stereo")
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_brief_display_restores_previous_input_on_switch(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR();avr.name="CinemaBox"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,show_display_type_briefly=True,display_type_seconds=2)
+            s.inputs["10"].update(original_name="CinemaBox",current_name="CinemaBox")
+            s.inputs["01"].update(original_name="CableBox",current_name="CableBox")
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:avr.name=="Atmos" and m.brief_display is not None))
+                avr.active="01";avr.push("SLI01");avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:avr.name=="CinemaBox" and avr.cable_name=="Atmos"))
+                self.assertTrue(wait_for(lambda:avr.cable_name=="CableBox" and m.brief_display is None))
+                self.assertEqual(s.inputs["10"]["original_name"],"CinemaBox")
+                self.assertEqual(s.inputs["01"]["original_name"],"CableBox")
             finally:
                 stop.set();worker.join(3);avr.close()
 

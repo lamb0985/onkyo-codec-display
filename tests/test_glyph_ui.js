@@ -74,7 +74,7 @@ assert(source.includes('post("receiver-control",{action:"input",value})'));
 console.log("PASS: dashboard power and input controls");
 
 assert(!source.includes("section-help"));
-assert(source.includes('help("Display priority"'));
+assert(source.includes('help("Display Type"'));
 assert(!source.includes('Physical display width'));
 assert(!source.includes('f.display_width'));
 assert(!source.includes('Input name limit'));
@@ -82,3 +82,18 @@ assert(!source.includes('f.name_limit'));
 assert(source.includes("Save All Changes','Saves pending edits"));
 assert(source.includes("aria-expanded"));
 console.log("PASS: per-feature help and hidden internal display width");
+
+const timingFn=source.slice(source.indexOf("function bindDisplayTiming("),source.indexOf("function render()"));
+vm.runInContext(timingFn+`
+const form={elements:{show_original_before_switch:{checked:false},show_display_type_briefly:{checked:false}}};
+bindDisplayTiming(form);
+const a=form.elements.show_original_before_switch,b=form.elements.show_display_type_briefly;
+a.checked=true;a.onchange();assert(a.checked&&!b.checked);
+b.checked=true;b.onchange();assert(b.checked&&!a.checked);
+b.checked=false;b.onchange();assert(!a.checked&&!b.checked);
+`,context);
+assert(source.includes('name="original_name_seconds"'));
+assert(source.includes('name="display_type_seconds"'));
+assert(source.includes('https://github.com/lamb0985/onkyo-codec-display'));
+assert(fs.readFileSync("web/index.html","utf8").includes('https://github.com/lamb0985/onkyo-codec-display'));
+console.log("PASS: exclusive display timing options and GitHub links");

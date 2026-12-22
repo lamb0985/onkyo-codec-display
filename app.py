@@ -5,10 +5,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.13"
+VERSION = "0.2.14"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
+DISPLAY_TYPE_SECONDS = 1
+MAX_DISPLAY_SECONDS = 300
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -202,7 +204,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 def validate_auth(data,existing):
@@ -260,6 +262,13 @@ class Store:
                 if isinstance(label,str) and ("\x12" in label or "\x13" in label):
                     table[name]=safe_legacy_label(label) or "DD"
         for k, v in DEFAULT_SETTINGS.items(): self.settings.setdefault(k,v)
+        # Existing saved configurations retain the old one-second option.
+        # Invalid manually edited timing values cannot produce an endless hold.
+        if self.settings["show_original_before_switch"] and self.settings["show_display_type_briefly"]:
+            self.settings["show_display_type_briefly"]=False
+        for key in ("original_name_seconds","display_type_seconds"):
+            if type(self.settings[key])!=int or not 1<=self.settings[key]<=MAX_DISPLAY_SECONDS:
+                self.settings[key]=DEFAULT_SETTINGS[key]
         for name, data in (("inputs.json",self.inputs),("mappings.json",self.mappings),("config.json",self.settings)): self.save(name,data)
     def load(self, name, default):
         p = self.directory/name
@@ -454,6 +463,7 @@ class Manager:
         self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
         self.last_event_time=0
         self.original_transition=None; self.last_write_started=0
+        self.brief_display=None; self.brief_seen=None
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
     def reset_observation(self):
         self.stable_key=None; self.stable_reads=0
@@ -548,6 +558,7 @@ class Manager:
         if self.power_off and code!="PWR": return
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
+            if self.status.get("active")!=value.upper(): self.brief_seen=None
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
@@ -577,6 +588,7 @@ class Manager:
                 self.status.update(active=None,display="",audio_format="",listening_mode="",output_channels="")
                 self.menu_busy=False
                 self.original_transition=None
+                self.brief_seen=None
                 self.event_due=None; self.reset_observation()
                 self.note("Receiver standby; waiting for power-on update")
                 return
@@ -606,6 +618,9 @@ class Manager:
         operation=self.status.get("operation")
         if self.preview is not None and self.preview["until"]>now:
             self.event_due=self.preview["until"]
+            self.event_budget=3
+        elif self.brief_display is not None and operation=="display_brief":
+            self.event_due=max(now,self.brief_display["until"])
             self.event_budget=3
         elif self.original_transition is not None and operation=="transition":
             self.event_due=max(now,self.original_transition[2])
@@ -714,6 +729,75 @@ class Manager:
                         self.store.save("config.json",self.store.settings)
             except Exception as e: self.note("Legacy name recovery pending: "+str(e))
 
+    def brief_type(self,r,settings,active,item,current,target,expected,generation,now):
+        """Show each selected alias once, then restore the saved original name."""
+        enabled=settings["show_display_type_briefly"]
+        pending=self.brief_display
+        if not enabled: self.brief_seen=None
+        # An input switch must not strand a temporary alias on the old input.
+        # Restore only a name we wrote, never overwrite an unrelated manual edit.
+        if pending and pending["id"]!=active:
+            old=pending["id"]
+            if r.name(old).strip()==pending["label"]:
+                if not self.update_name(r,old,pending["original"],settings,active,expected=expected,generation=generation): return True
+            self.brief_display=None
+            self.note("Previous input restored; checking new input","settling")
+            return True
+        if not enabled:
+            self.brief_display=None
+            return False
+        self.original_transition=None
+        label=valid_label(target,settings["name_limit"]) if target and item["enabled"] else None
+        selection=(active,settings["priority"],label)
+        if label is None: self.brief_seen=None
+        if pending:
+            if current!=pending["label"]:
+                # A different stored name is not ours to restore.
+                self.brief_display=None; pending=None
+            elif label is not None and selection!=pending["selection"] and label!=pending["label"]:
+                # A genuinely new selected alias replaces the old one and
+                # starts its own hold rather than flashing the original between them.
+                pass
+            elif now>=pending["until"] or not item["enabled"]:
+                if label==pending["label"]: self.brief_seen=selection
+                if not self.update_name(r,active,pending["original"],settings,active,expected=expected,generation=generation): return True
+                self.brief_display=None
+                self.note("Input name restored","monitoring")
+                return True
+            else:
+                if label==pending["label"]: self.brief_seen=selection
+                self.note("Showing display type briefly","display_brief")
+                return True
+        if label is None:
+            self.note("No recognized audio; waiting" if item["enabled"] else "Automatic renaming paused for input","waiting" if item["enabled"] else "paused")
+            return True
+        if selection==self.brief_seen:
+            self.note("Monitoring","monitoring")
+            return True
+        original=self.store.snapshot()["inputs"][active]["original_name"]
+        if original is None: original=safe_legacy_label(current,convert_marker=False)
+        try: original=valid_label(original,settings["name_limit"])
+        except ValueError:
+            self.note("Original input name unavailable; brief display skipped","waiting")
+            return True
+        if label==original:
+            # No visible difference; restore a previous alias if necessary.
+            if pending and current!=original:
+                if not self.update_name(r,active,original,settings,active,expected=expected,generation=generation): return True
+            self.brief_display=None; self.brief_seen=selection
+            self.note("Monitoring","monitoring")
+            return True
+        if current!=label:
+            if not self.update_name(r,active,label,settings,active,expected=expected,generation=generation): return True
+        with self.store.lock:
+            # Preserve cleanup information even if a pause or settings save
+            # arrived just after the verified write.
+            self.brief_display={"id":active,"label":label,"original":original,"selection":selection,
+                                "until":time.monotonic()+settings["display_type_seconds"]}
+            self.brief_seen=selection
+        self.note("Showing display type briefly","display_brief")
+        return True
+
     def poll(self,r=None):
         with self.store.lock:
             cfg=self.store.snapshot(); generation=self.control_generation
@@ -795,7 +879,7 @@ class Manager:
         if preview and (now>=preview["until"] or active!=preview["active"] or (pending and pending["id"]!=preview["id"])):
             # For an active, enabled input with a recognized alias, normal automation
             # replaces the preview directly. Otherwise restore its pre-test name.
-            direct=(preview["id"]==active and not settings["paused"] and item["enabled"] and target is not None and not pending)
+            direct=(preview["id"]==active and not settings["paused"] and item["enabled"] and target is not None and not pending and not settings["show_display_type_briefly"])
             try:
                 label=valid_label(target,settings["name_limit"]) if direct else preview["previous"]
                 if not self.update_name(r,preview["id"],label,settings,active,expected=expected,generation=generation): return
@@ -852,6 +936,7 @@ class Manager:
                     self.actions.put_nowait({**action,"remaining":remaining})
             except Exception as e: self.log("Action failed: "+str(e))
             return
+        if not settings["paused"] and self.brief_type(r,settings,active,item,current,target,expected,generation,now): return
         if settings["paused"] or not item["enabled"]:
             self.original_transition=None
             self.note("Automatic renaming paused for input","paused"); return
@@ -875,10 +960,10 @@ class Manager:
                     started=time.monotonic()
                     if current!=original:
                         if not self.update_name(r,active,original,settings,active,expected=expected,generation=generation): return
-                        started=self.last_write_started
+                        started=time.monotonic()
                     with self.store.lock:
                         if generation!=self.control_generation: return
-                        self.original_transition=(active,original,started+ORIGINAL_NAME_SECONDS)
+                        self.original_transition=(active,original,started+settings["original_name_seconds"])
                     self.note("Showing original input name before audio name","transition"); return
                 if now<transition[2]:
                     self.note("Showing original input name before audio name","transition"); return
@@ -931,6 +1016,7 @@ class Manager:
                     address=wanted; self.status["connected"]=True
                     self.status.update(active=None,power="unknown")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
+                    if self.brief_display is None: self.brief_seen=None
                     self.note("Connected; listening for receiver-pushed updates","waiting")
                     self.schedule_event(now)
                     seen_generation=generation
@@ -1005,11 +1091,17 @@ def validate_settings(data,existing):
     result.pop("interval",None)  # ignore old configuration and backups
     result.pop("add_padding",None)
     result.pop("restore_no_audio",None)
-    result.setdefault("show_original_before_switch",DEFAULT_SETTINGS["show_original_before_switch"])
+    for key in ("show_original_before_switch","original_name_seconds","show_display_type_briefly","display_type_seconds"):
+        result.setdefault(key,DEFAULT_SETTINGS[key])
+    for key in ("original_name_seconds","display_type_seconds"):
+        if type(result[key])!=int or not 1<=result[key]<=MAX_DISPLAY_SECONDS:
+            raise ValueError("Display duration must be a whole number of seconds (1–300)")
+    if result["show_original_before_switch"] and result["show_display_type_briefly"]:
+        raise ValueError("Choose only one brief display option")
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
-    for key in ("show_original_before_switch","menu_protection","paused"):
+    for key in ("show_original_before_switch","show_display_type_briefly","menu_protection","paused"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
@@ -1088,7 +1180,7 @@ def handler(manager):
                         store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
                         store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/import":
-                        settings=validate_settings(data["settings"],store.settings)
+                        settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("original_name_seconds","show_display_type_briefly","display_type_seconds")},**data["settings"]},store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")
                         inputs=copy.deepcopy(store.inputs); mappings={}
                         legacy_import=data["settings"].get("mapping_schema")!=2

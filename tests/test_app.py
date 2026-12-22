@@ -142,6 +142,15 @@ class TestOCD(unittest.TestCase):
         self.assertFalse(migrated["show_original_before_switch"])
         self.assertTrue(validate_settings({"show_original_before_switch":True},DEFAULT_SETTINGS)["show_original_before_switch"])
         with self.assertRaises(ValueError):validate_settings({"show_original_before_switch":"True"},DEFAULT_SETTINGS)
+        self.assertFalse(DEFAULT_SETTINGS["show_display_type_briefly"])
+        self.assertEqual(DEFAULT_SETTINGS["original_name_seconds"],1)
+        self.assertEqual(DEFAULT_SETTINGS["display_type_seconds"],1)
+        selected=validate_settings({"show_display_type_briefly":True,"display_type_seconds":12},DEFAULT_SETTINGS)
+        self.assertEqual(selected["display_type_seconds"],12)
+        with self.assertRaises(ValueError):validate_settings({"show_original_before_switch":True},selected)
+        for key in ("original_name_seconds","display_type_seconds"):
+            for invalid in (0,-1,301,True,1.5,"2"):
+                with self.assertRaises(ValueError):validate_settings({key:invalid},DEFAULT_SETTINGS)
         with self.assertRaises(ValueError):validate_settings({"port":0},DEFAULT_SETTINGS)
     def test_write_wire_strips_trailing_spaces(self):
         r=Receiver("127.0.0.1",60128)

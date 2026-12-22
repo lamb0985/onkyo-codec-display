@@ -12,3 +12,10 @@
 .help-label {display:inline-flex;align-items:center;gap:3px}
 #feature-help-popup {position:fixed;z-index:30;width:max-content;max-width:min(320px,calc(100vw - 16px));padding:12px 14px;border:1px solid var(--purple);border-radius:8px;background:#242532;color:var(--text);box-shadow:0 8px 24px #0008;font-size:13px;line-height:1.5;white-space:normal}
 #feature-help-popup[hidden] {display:none}
+
+.logo {text-decoration:none}
+.logo:hover,.logo:focus-visible {border-color:var(--purple)}
+.banner-link {display:block;border-radius:12px}
+.banner-link:focus-visible {outline:2px solid var(--purple);outline-offset:3px}
+.display-timing .duration {display:inline-flex;align-items:center;gap:6px}
+.display-timing input[type=number] {width:80px}
