@@ -27,13 +27,13 @@ class MockAVR:
         self.stop=threading.Event()
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-        self.menu=None
+        self.menu=None; self.active="10"; self.power="01"
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
 
     def display(self):
-        value=self.menu if self.menu is not None else self.name.ljust(9)+"-32.0"
+        value=self.menu if self.menu is not None else (self.name if self.active=="10" else "NET").ljust(9)+"-32.0"
         return "FLD"+value.encode().hex()
 
     def push(self,message):
@@ -60,10 +60,15 @@ class MockAVR:
                         cmd=bytes(buf[h:h+n]).decode()[2:].rstrip("\r")
                         del buf[:h+n]; self.commands.append(cmd); self.command_times.append((time.monotonic(),cmd))
                         response=None
-                        if cmd=="SLIQSTN": response="SLI10"
+                        if cmd=="PWRQSTN": response="PWR"+self.power
+                        elif cmd in ("PWR00","PWR01"):
+                            self.power=cmd[3:]; response=cmd
+                        elif cmd=="SLIQSTN": response="SLI"+self.active
+                        elif cmd in ("SLI10","SLI2B"):
+                            self.active=cmd[3:]; response=cmd
                         elif cmd=="IFAQSTN": response=self.audio
                         elif cmd=="FLDQSTN": response=self.display()
-                        elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model></response>'
+                        elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model><selectorlist><selector id="10" name="BD/DVD" value="1" zone="07"/><selector id="2B" name="NET" value="1" zone="07"/><selector id="80" name="Source" value="1" zone="06"/></selectorlist></response>' 
                         elif cmd.startswith("sNMCQSTNSL"): response="sNMCSLBD NM"+self.name.ljust(13)
                         elif cmd.startswith("sNMCSLBD NM"):
                             self.name=cmd[len("sNMCSLBD NM"):].strip()
@@ -180,6 +185,46 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.name=="Direct",timeout=.75))
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 self.assertEqual([c for t,c in writes()][4:],["sNMCSLBD NMDirect"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_dashboard_controls_standby_input_and_pause(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR();avr.power="00"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
+            s.inputs["10"].update(original_name="CinemaBox",current_name="Atmos")
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            def control(action,value):
+                with s.lock:m.queue_control({"action":action,"value":value})
+            try:
+                self.assertTrue(wait_for(lambda:m.status["power"]=="standby"))
+                time.sleep(.4)
+                self.assertEqual(avr.commands,["PWRQSTN"])
+                control("power","on")
+                self.assertTrue(wait_for(lambda:m.status["power"]=="on" and m.status["operation"]=="monitoring"))
+                self.assertEqual(m.snapshot()["status"]["control_inputs"],{"10":"CinemaBox","2B":"NET"})
+                with self.assertRaises(ValueError):control("input","80")
+                control("input","2B")
+                self.assertTrue(wait_for(lambda:m.status["active"]=="2B" and not m.control_request))
+                self.assertEqual(avr.active,"2B")
+                self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],[])
+                control("input","10")
+                self.assertTrue(wait_for(lambda:m.status["active"]=="10" and m.status["operation"]=="monitoring"))
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="menu_protection"))
+                control("power","standby")
+                self.assertTrue(wait_for(lambda:m.status["power"]=="standby" and not m.control_request))
+                self.assertEqual(avr.power,"00")
+                with s.lock:
+                    s.settings["paused"]=True;m.stop_communication()
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                avr.menu=None
+                control("power","on")
+                self.assertTrue(wait_for(lambda:avr.power=="01" and not m.control_request))
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                self.assertTrue(s.settings["paused"])
+                self.assertEqual([c for c in avr.commands if c in ("PWR00","PWR01","SLI10","SLI2B")],["PWR01","SLI2B","SLI10","PWR00","PWR01"])
             finally:
                 stop.set();worker.join(3);avr.close()
 

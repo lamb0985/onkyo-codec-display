@@ -59,3 +59,16 @@ updateLogs(element);
 assert.equal(element.scrollTop,150,"unchanged logs must not touch scroll");
 `,context);
 console.log("PASS: nine-character mapping UI and sticky log scrolling");
+const controlFn=source.slice(source.indexOf("function receiverControls("),source.indexOf("function render()"));
+vm.runInContext(controlFn+
+'let controls=receiverControls({connected:true,power:"on",active:"10",control_inputs:{"10":"CinemaBox","2B":"NET"}},{host:"receiver"});'+
+'assert(controls.includes(\'id="power-on" class="primary" disabled\'));'+
+'assert(controls.includes(\'id="power-off" class="danger">\'));'+
+'assert(controls.includes(\'value="10" selected>CinemaBox\'));'+
+'assert(controls.includes(\'value="2B">NET\'));'+
+'controls=receiverControls({connected:true,power:"standby",control_inputs:{"10":"BD/DVD"}},{host:"receiver"});'+
+'assert(controls.includes(\'id="receiver-input" disabled\'));'+
+'assert(controls.includes(\'id="power-off" class="danger" disabled\'));',context);
+assert(source.includes('post("receiver-control",{action:"power",value:"on"})'));
+assert(source.includes('post("receiver-control",{action:"input",value})'));
+console.log("PASS: dashboard power and input controls");

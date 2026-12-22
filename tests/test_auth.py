@@ -75,6 +75,19 @@ class AuthTest(unittest.TestCase):
                     self.assertEqual(error.exception.code,400)
                     self.assertEqual(store.mappings["listening_modes"]["Stereo"],"Stereo")
                     self.assertNotIn("add_padding",store.settings)
+                    self.assertIn("control_inputs",call("/api/state","admin:admin")["status"])
+                    store.settings["host"]="receiver.test"
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        call("/api/receiver-control",None,{"action":"power","value":"on"})
+                    self.assertEqual(error.exception.code,401)
+                    for data in ({"action":"raw","value":"PWR00"},{"action":"input","value":"80"},{"action":"power","value":"toggle"}):
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            call("/api/receiver-control","admin:admin",data)
+                        self.assertEqual(error.exception.code,400)
+                    self.assertTrue(call("/api/receiver-control","admin:admin",{"action":"power","value":"on"})["ok"])
+                    self.assertEqual(manager.control_request["command"],"PWR01")
+                    self.assertTrue(call("/api/state","admin:admin")["status"]["control_pending"])
+                    manager.control_request=None
                     manager.status.update(connected=True,active="10",listening_mode="Stereo")
                     self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"Test"})["ok"])
                     queued=manager.pending_test

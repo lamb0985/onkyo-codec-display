@@ -6,3 +6,6 @@
 .section-help summary::-webkit-details-marker {display:none}
 .section-help p {margin:8px 0;line-height:1.5}
 .glyph-count.clipped {color:#ffb86c}
+
+.receiver-controls {flex-wrap:wrap;margin-bottom:12px}
+.receiver-controls button:disabled,#receiver-input:disabled {opacity:.5;cursor:not-allowed}

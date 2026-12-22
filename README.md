@@ -4,7 +4,7 @@
 
 Do what the receiver does not expose as a permanent display mode. OCD automatically renames the selected Onkyo input to show the active audio format or listening mode on the receiver's physical front panel. It uses the receiver's native input-name configuration command rather than repeatedly forcing the temporary information screen.
 
-**Preview release 0.2.11.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
+**Preview release 0.2.12.** The underlying rename protocol was verified on a TX-RZ50. The management application and other receiver models need live testing. This is an independent project and is not affiliated with Onkyo.
 
 ## Installation
 
@@ -70,7 +70,7 @@ Use only one of the Docker CLI, Compose, or Unraid installation methods for the 
 
 ## WebUI
 
-- Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels.
+- Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels. Power On/Off and the main-zone input dropdown send explicit receiver controls on the existing connection, including when automation is paused. Power On requires reachable network standby; if the receiver is disconnected from the network it cannot be powered on by OCD. Unsupported rename sources remain selectable without enabling name writes.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
 - Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Use printable ASCII only; default labels fit the nine-character front-panel space.
 - Settings: receiver IP and port, priority, display width and name limit, optional original-name transition, menu protection, pause/resume.
@@ -216,6 +216,8 @@ Native glyph injection was removed in 0.2.3 after a reported receiver WebUI inte
 Run `python -m unittest discover -s tests -v` from the repo root. The publish workflow runs tests, then builds AMD64 and ARM64 and publishes `lamb0985/ocd:latest` plus a commit SHA tag if the repository's Actions secret `DOCKERHUB_TOKEN` is configured. Existing secret values in other repositories cannot be retrieved by GitHub; add the same appropriately scoped token to this repository separately.
 
 ## Changelog
+
+- 0.2.12 preview: add dashboard Power On/Off and main-zone input selection, with receiver-confirmed status and automatic rename safeguards unchanged.
 
 - 0.2.11 preview: replace automatic no-audio restoration with the optional Show original name before switching setting, off by default. When enabled, show the saved original name for one second before applying a changed alias; retain menu protection and avoid unchanged-name writes.
 

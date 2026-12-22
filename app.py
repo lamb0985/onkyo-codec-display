@@ -5,13 +5,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.11"
+VERSION = "0.2.12"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
+CONTROL_INPUTS = {**{id: factory for id, (_, factory) in SELECTORS.items()}, "26":"TUNER", "2B":"NET", "2E":"BLUETOOTH"}
 def normalize(s):
     return re.sub(r"[^a-z0-9]+", "", s.lower().replace("+", "plus"))
 GROUPS = {
@@ -445,7 +446,7 @@ class PushReceiver(Receiver):
 
 class Manager:
     def __init__(self,store):
-        self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
+        self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","power":"unknown","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
         self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
         self.pending_test=None; self.preview=None; self.control_generation=0
         self.stable_key=None; self.stable_reads=0
@@ -453,6 +454,7 @@ class Manager:
         self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
         self.last_event_time=0
         self.original_transition=None; self.last_write_started=0
+        self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
     def reset_observation(self):
         self.stable_key=None; self.stable_reads=0
     def cancel_tests(self):
@@ -466,6 +468,7 @@ class Manager:
     def stop_communication(self):
         # Caller holds store.lock. Preview cleanup is deferred until Resume.
         self.cancel_tests()
+        self.control_request=None
         while not self.actions.empty():
             try: self.actions.get_nowait()
             except queue.Empty: break
@@ -475,8 +478,58 @@ class Manager:
         self.note("Paused; receiver connection closed","paused")
 
     def manual_work(self):
-        return self.pending_test is not None or not self.actions.empty() or (
+        return self.control_request is not None or self.pending_test is not None or not self.actions.empty() or (
             self.preview is not None and self.preview.get("manual_while_paused",False))
+
+    def queue_control(self,data):
+        # Caller holds store.lock. Only allow specific main-zone commands.
+        if not self.store.settings["host"]: raise ValueError("Set receiver IP in Settings")
+        if self.control_request is not None: raise ValueError("A receiver control is already pending")
+        action=data.get("action"); value=data.get("value")
+        if action=="power" and value in ("on","standby"):
+            command="PWR01" if value=="on" else "PWR00"
+        elif action=="input" and isinstance(value,str) and value in self.control_inputs:
+            command="SLI"+value
+        else: raise ValueError("Invalid receiver control")
+        self.control_request={"command":command,"expires":time.monotonic()+15,
+                              "address":(self.store.settings["host"],self.store.settings["port"])}
+        self.original_transition=None
+        self.control_generation+=1
+        self.log("Receiver control queued: "+command)
+
+    def process_control(self,r,settings):
+        with self.store.lock:
+            request=self.control_request
+            if request is None: return False
+            if time.monotonic()>=request["expires"]:
+                self.control_request=None; self.log("Receiver control expired"); return True
+            if request["address"]!=(settings["host"],settings["port"]) or request["address"]!=(self.store.settings["host"],self.store.settings["port"]):
+                self.control_request=None; self.log("Receiver control cancelled: address changed"); return True
+            command=request["command"]
+        try:
+            # Explicit user controls are not automatic rename operations.
+            # Use the existing connection and never retry an unconfirmed write.
+            reply=r.send(command)
+            if reply!=command: raise RuntimeError("Receiver returned "+repr(reply))
+            if command.startswith("SLI"):
+                r.values.pop("FLD",None); r.values.pop("IFA",None)
+                self.menu_busy=False
+            self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
+            if command.startswith("SLI") and not self.power_off:
+                self.schedule_event(time.monotonic())
+            self.log("Receiver control confirmed: "+command)
+        except ReceiverEventPending:
+            # No command was transmitted; drain the pending event first.
+            raise
+        except Exception as e:
+            with self.store.lock:
+                if self.control_request is request:self.control_request=None
+            self.log("Receiver control not confirmed: "+command+" ("+str(e)+")")
+            raise
+        else:
+            with self.store.lock:
+                if self.control_request is request:self.control_request=None
+            return True
 
     def schedule_event(self,now,*,fresh=True):
         self.event_due=now
@@ -492,6 +545,7 @@ class Manager:
 
     def handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
+        if self.power_off and code!="PWR": return
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             self.status["active"]=value.upper()
@@ -515,12 +569,22 @@ class Manager:
                     if self.event_due is not None: self.schedule_event(now,fresh=False)
                     return
         elif code=="PWR":
+            if value not in ("00","01"): return
+            was_off=self.power_off
             self.power_off=value=="00"
+            self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
+                self.status.update(active=None,display="",audio_format="",listening_mode="",output_channels="")
+                self.menu_busy=False
                 self.original_transition=None
                 self.event_due=None; self.reset_observation()
                 self.note("Receiver standby; waiting for power-on update")
                 return
+            if was_off:
+                self.menu_busy=False
+                self.status["active"]=None
+                if self.transport:
+                    for key in ("FLD","SLI","IFA","LMD"): self.transport.values.pop(key,None)
         elif code=="MVL": self.status["volume"]=value
         if code=="LMD" and value=="11":
             self.event_due=None; self.reset_observation()
@@ -577,11 +641,16 @@ class Manager:
             model=root.find(".//model")
             if model is not None and model.text: self.status["model"]=model.text
             with self.store.lock:
-                changed=False
+                changed=False; available={}
                 for el in root.findall(".//selector"):
                     id=el.get("id","").upper(); name=el.get("name")
+                    if re.fullmatch(r"[0-9A-F]{2}",id) and name and el.get("value","1") in ("1","2"):
+                        try: main_zone=int(el.get("zone","01"),16)&1
+                        except ValueError: main_zone=False
+                        if main_zone: available[id]=CONTROL_INPUTS.get(id,name)
                     if id in self.store.inputs and name and self.store.inputs[id]["original_name"] is None:
                         self.store.inputs[id]["original_name"]=safe_legacy_label(name,convert_marker=False); changed=True
+                if available:self.control_inputs=available
                 if changed:self.store.save("inputs.json",self.store.inputs)
             self.identity=host
         except Exception as e: self.note("Input discovery unavailable: "+str(e))
@@ -827,6 +896,8 @@ class Manager:
         while stop_event is None or not stop_event.is_set():
             with self.store.lock:
                 cfg=self.store.snapshot(); settings=cfg["settings"]; generation=self.control_generation
+                if self.control_request and time.monotonic()>=self.control_request["expires"]:
+                    self.log("Receiver control expired before connection was ready"); self.control_request=None
                 manual=self.manual_work()
                 if self.pending_test and time.monotonic()>=self.pending_test["expires"]:
                     self.pending_test=None; self.log("Test expired before the receiver was ready")
@@ -858,7 +929,7 @@ class Manager:
                             transport.close(); continue
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
-                    self.status["active"]=None
+                    self.status.update(active=None,power="unknown")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.note("Connected; listening for receiver-pushed updates","waiting")
                     self.schedule_event(now)
@@ -882,6 +953,13 @@ class Manager:
                     latest=self.store.snapshot()
                     self.handle_push(message,time.monotonic(),latest["settings"],latest["inputs"])
                 now=time.monotonic()
+                if self.control_request is not None:
+                    if self.process_control(transport,settings): continue
+                if self.status["power"]=="unknown":
+                    reply=transport.observed("PWR")
+                    self.handle_push(reply,now,settings,self.store.snapshot()["inputs"])
+                    if self.status["power"]=="unknown": raise RuntimeError("Power state unavailable")
+                    if self.power_off: continue
                 if self.event_due is not None and now>=self.event_due and not self.menu_busy and not self.power_off and self.event_budget>0:
                     self.event_due=None; self.event_budget-=1
                     self.poll(transport)
@@ -896,15 +974,17 @@ class Manager:
                 self.schedule_event(time.monotonic(),fresh=False)
                 self.note("Receiver activity; waiting for stability","settling")
             except Exception as e:
+                intentionally_closed=transport is not None and transport.closed
                 if transport: transport.close()
                 with self.store.lock:
                     if self.transport is transport: self.transport=None
                     paused=self.store.settings["paused"] and not self.manual_work()
                 address=None; self.event_due=None; self.event_budget=0; self.reset_observation()
                 self.status["connected"]=False
+                self.status["power"]="unknown"
                 if paused: self.note("Paused; receiver connection closed","paused")
                 else: self.note("Receiver communication: "+str(e),"disconnected")
-                retry_at=time.monotonic()+5
+                retry_at=time.monotonic()+(0 if intentionally_closed else 5)
         if self.transport: self.transport.close(); self.transport=None
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
@@ -914,6 +994,8 @@ class Manager:
             status["test_active"]=self.pending_test is not None or (self.preview is not None and self.preview["until"]>time.monotonic())
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
+            status["control_pending"]=self.control_request is not None
+            status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
             return {"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
 
 def validate_settings(data,existing):
@@ -1026,6 +1108,8 @@ def handler(manager):
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
                         manager.identity=None;manager.control_generation+=1
                         if settings["paused"]: manager.stop_communication()
+                    elif path=="/api/receiver-control":
+                        manager.queue_control(data)
                     elif path=="/api/action":
                         data.pop("active_test",None)
                         data.pop("remaining",None)
