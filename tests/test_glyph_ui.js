@@ -97,3 +97,12 @@ assert(source.includes('name="display_type_seconds"'));
 assert(source.includes('https://github.com/lamb0985/onkyo-codec-display'));
 assert(fs.readFileSync("web/index.html","utf8").includes('https://github.com/lamb0985/onkyo-codec-display'));
 console.log("PASS: exclusive display timing options and GitHub links");
+
+const inputView=source.slice(source.indexOf('if(page==="inputs")'),source.indexOf('if(page==="mappings")'));
+for(const view of [inputView,mappingView]){
+  assert.equal((view.match(/help\('Actions',/g)||[]).length,1);
+  assert(!/data-action="(?:save-input|restore|test|test-map|save-map|delete-map)"[^<]*>[^<]*<\/button>'\+help\(/.test(view));
+}
+assert(mappingView.includes("Test: previews")&&mappingView.includes("Save: saves")&&mappingView.includes("Delete: removes"));
+assert(inputView.includes("Save: saves")&&inputView.includes("Restore: restores")&&inputView.includes("Test: temporarily"));
+console.log("PASS: one Actions help per table, no per-row action help");

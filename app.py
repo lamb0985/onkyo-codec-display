@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.14"
+VERSION = "0.2.15"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
