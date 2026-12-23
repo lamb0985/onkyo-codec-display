@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.15"
+VERSION = "0.2.16"
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
@@ -164,8 +164,8 @@ def safe_legacy_label(value,limit=10,convert_marker=True):
     if not isinstance(value,str): return value
     value=value.replace("\x12\x13","DD")
     if convert_marker: value=value.replace("[DD]","DD")
-    value="".join(c for c in value if 32<=ord(c)<=126).strip()
-    return value[:limit].rstrip() or None
+    value="".join(c for c in value if c.isprintable()).strip()
+    return value.encode("utf-8")[:limit].decode("utf-8","ignore").rstrip() or None
 
 def migrate_maps(previous,limit):
     result=copy.deepcopy(DEFAULT_MAPS)
@@ -291,18 +291,21 @@ class Store:
         with self.lock: return copy.deepcopy({"settings":self.settings,"inputs":self.inputs,"mappings":self.mappings})
 
 def valid_label(value, limit=10):
-    if not isinstance(value,str) or not value.strip() or len(value.rstrip())>limit or any(ord(c)<32 or ord(c)>126 for c in value):
-        raise ValueError(f"Names must contain 1–{limit} printable ASCII characters")
+    if not isinstance(value,str) or not value.strip() or not value.isprintable() or len(value.rstrip().encode("utf-8"))>limit:
+        raise ValueError(f"Names must contain printable text (1–{limit} UTF-8 bytes; no control characters)")
     return value.rstrip()
 
 def normal_display(display, name, width=14):
     name,display = name.strip(),display.strip()
     if not name: return False
     if display == name or re.fullmatch(re.escape(name)+r"\s+[+-]?\d+(?:\.\d+)?",display): return True
-    if len(display)==width:
-        for n in range(1,7):
-            split=len(display)-n
-            if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d)?",display[split:]) and display[:split]==name[:split].ljust(split): return True
+    # The receiver budgets bytes, not Unicode code points, alongside volume.
+    encoded=name.encode("utf-8")
+    for n in range(1,7):
+        split=width-n
+        if split<=0 or len(display)<n: continue
+        prefix=encoded[:split].ljust(split,b" ").decode("utf-8","replace")
+        if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d)?",display[-n:]) and display[:-n]==prefix: return True
     return False
 
 def mapped(value,mappings,kind="listening_modes"):
@@ -330,7 +333,7 @@ def read_exact(sock,size,deadline):
 class Receiver:
     def __init__(self,host,port): self.host,self.port=host,port
     def send(self,command,expected=None,write=False):
-        payload=b"!1"+command.encode("ascii")+b"\r"
+        payload=b"!1"+command.encode("utf-8")+b"\r"
         with socket.create_connection((self.host,self.port),timeout=3) as s:
             s.sendall(struct.pack(">4sIIB3s",b"ISCP",16,len(payload),1,b"\0"*3)+payload)
             if write: time.sleep(1); return
@@ -434,7 +437,7 @@ class PushReceiver(Receiver):
         if self.closed: raise ConnectionError("Receiver session closed")
         if self.events and not self.verifying_write:
             raise ReceiverEventPending("Receiver activity arrived before query")
-        payload=b"!1"+command.encode("ascii")+b"\r"
+        payload=b"!1"+command.encode("utf-8")+b"\r"
         self.sock.settimeout(4)
         self.sock.sendall(struct.pack(">4sIIB3s",b"ISCP",16,len(payload),1,b"\0"*3)+payload)
         deadline=time.monotonic()+(1 if write else 4)

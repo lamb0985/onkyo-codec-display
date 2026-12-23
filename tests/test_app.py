@@ -80,14 +80,21 @@ class TestOCD(unittest.TestCase):
     def test_display(self):
         for display,name in (("All Stere-32.0","All Stereo"),("Atmos    -32.0","Atmos"),("THX Cinem-32.0","THX Cinema")):
             self.assertTrue(normal_display(display,name))
+        for display,name in (("◗◖   -32.0","◗◖"),("DꓷAtmos-32.0","DꓷAtmos"),("◗◖Atm-32.0","◗◖Atmo")):
+            self.assertTrue(normal_display(display,name))
         self.assertFalse(normal_display("1.I/O Assign","Atmos"))
+        self.assertFalse(normal_display("1.I/O Assign","◗◖"))
     def test_labels(self):
         for name in DEFAULT_MODES.values():self.assertEqual(valid_label(name,9),name)
         for name in DEFAULT_CODECS.values():self.assertEqual(valid_label(name,9),name)
         with self.assertRaises(ValueError):valid_label("12345678901")
-    def test_ascii_only(self):
+    def test_printable_unicode_and_byte_limit(self):
         self.assertEqual(valid_label("[DD] Atmos"),"[DD] Atmos")
-        for invalid in ("\x12Atmos","\x13Atmos","\x12\x13 Atmos","\x1a","\nAtmos","😀"):
+        for value in ("◗◖","◗◖DD","DꓷAtmos","DԀAtmos","😀"):
+            self.assertEqual(valid_label(value+"   ",9),value)
+        self.assertEqual(safe_legacy_label("◗◖Atmos",9),"◗◖Atm")
+        self.assertEqual(safe_legacy_label("DꓷAtmos",9),"DꓷAtmos")
+        for invalid in ("\x12Atmos","\x13Atmos","\x12\x13 Atmos","\x1a","\nAtmos","\ud800","\u0085","\u202e","◗◖Atmos"):
             with self.assertRaises(ValueError):valid_label(invalid)
         r=Receiver("127.0.0.1",60128)
         with patch.object(r,"send") as send:

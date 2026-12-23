@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-All 58 default aliases are printable ASCII and fit within nine characters. Existing saved mappings are preserved when updating from current releases; choose Audio Mappings → Restore Defaults to load the table below (this replaces both mapping categories).
+All 58 default aliases are printable ASCII and fit within nine bytes. Existing saved mappings are preserved when updating from current releases; choose Audio Mappings → Restore Defaults to load the table below (this replaces both mapping categories).
 
 ## Listening Modes
 

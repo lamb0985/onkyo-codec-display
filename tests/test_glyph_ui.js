@@ -2,7 +2,7 @@ const fs=require("fs"),vm=require("vm"),assert=require("assert");
 const source=fs.readFileSync("web/app.js","utf8");
 assert(!source.includes("Insert Dolby logo"));
 assert(!source.includes("insertGlyph"));
-const context=vm.createContext({assert,document:{querySelector(){}}});
+const context=vm.createContext({assert,TextEncoder,document:{querySelector(){}}});
 vm.runInContext(source.split("function toast(")[0]+`
 assert.equal(displayText(String.fromCharCode(18,19)+" Atmos"),"DD Atmos");
 assert.equal(displayText("[DD] Atmos"),"[DD] Atmos");
@@ -12,6 +12,9 @@ console.log("PASS: unsafe glyph insertion removed; legacy readback safely render
 vm.runInContext(`
 assert.equal(countLabel("Stereo   "),6);
 assert.equal(countLabel("All Stereo"),10);
+assert.equal(countLabel("◗◖"),6);
+assert.equal(countLabel("DꓷAtmos  "),9);
+assert.equal(countLabel("◗◖Atmos"),11);
 drafts.listening_modes.set("Stereo","New");
 drafts.audio_codecs.set("PCM","PCM test");
 assert.equal(pending().listening_modes.Stereo,"New");
@@ -19,7 +22,7 @@ assert.equal(pending().audio_codecs.PCM,"PCM test");
 `,context);
 const mappingView=source.slice(source.indexOf('if(page==="mappings")'),source.indexOf('if(page==="settings")'));
 assert(mappingView.indexOf("<th>Factory Name") < mappingView.indexOf("<th>Custom Name"));
-assert(mappingView.indexOf("<th>Custom Name") < mappingView.indexOf("<th>Characters"));
+assert(mappingView.indexOf("<th>Custom Name") < mappingView.indexOf("<th>Bytes"));
 assert(mappingView.indexOf('test-map') < mappingView.indexOf('save-map'));
 assert(mappingView.indexOf('save-map') < mappingView.indexOf('delete-map'));
 assert(!source.includes('Add Padding to Names'));
@@ -41,7 +44,7 @@ assert.equal(mappingCount(countLabel("All Stereo")),"10/9 (clips)");
 state.settings.name_limit=8;
 assert.equal(mappingLimit(),8);
 `,context);
-assert(mappingView.includes('maxlength="'+ "'+mappingLimit()+'" + '"'));
+assert(!mappingView.includes('maxlength='));
 const logFns=source.slice(source.indexOf("function logText()"),source.indexOf("let refreshSequence"));
 vm.runInContext(logFns+`
 state.logs=[{time:"now",message:"new event"}];
@@ -58,7 +61,7 @@ assert.equal(element.scrollTop,150,"keep older reading position");
 updateLogs(element);
 assert.equal(element.scrollTop,150,"unchanged logs must not touch scroll");
 `,context);
-console.log("PASS: nine-character mapping UI and sticky log scrolling");
+console.log("PASS: nine-byte mapping UI and sticky log scrolling");
 const controlFn=source.slice(source.indexOf("function receiverControls("),source.indexOf("function render()"));
 vm.runInContext(controlFn+
 'let controls=receiverControls({connected:true,power:"on",active:"10",control_inputs:{"10":"CinemaBox","2B":"NET"}},{host:"receiver"});'+

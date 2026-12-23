@@ -55,8 +55,8 @@ class AuthTest(unittest.TestCase):
                     self.assertEqual(status["auth"],{"REQUIRE_AUTH":True,"AUTH_USER":"admin"})
                     self.assertNotIn("AUTH_PSWD",json.dumps(status))
                     self.assertNotIn("auth",call("/api/export","admin:admin"))
-                    self.assertTrue(call("/api/mappings","admin:admin",{"kind":"listening_modes","name":"Atmos","label":"DD Atmos"})["ok"])
-                    glyph="DD Atmos"
+                    self.assertTrue(call("/api/mappings","admin:admin",{"kind":"listening_modes","name":"Atmos","label":"DꓷAtmos"})["ok"])
+                    glyph="DꓷAtmos"
                     self.assertEqual(call("/api/state","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(call("/api/export","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(Store(Path(temp)).mappings["listening_modes"]["Dolby Atmos"],glyph)
@@ -89,10 +89,10 @@ class AuthTest(unittest.TestCase):
                     self.assertTrue(call("/api/state","admin:admin")["status"]["control_pending"])
                     manager.control_request=None
                     manager.status.update(connected=True,active="10",listening_mode="Stereo")
-                    self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"Test"})["ok"])
+                    self.assertTrue(call("/api/action","admin:admin",{"id":"active","action":"test","name":"◗◖"})["ok"])
                     queued=manager.pending_test
                     self.assertEqual(queued["id"],"10")
-                    self.assertEqual(queued["name"],"Test")
+                    self.assertEqual(queued["name"],"◗◖")
                     self.assertFalse(store.settings["paused"])
                     self.assertTrue(call("/api/state","admin:admin")["status"]["test_active"])
                     self.assertTrue(call("/api/settings","admin:admin",{"paused":False})["ok"])

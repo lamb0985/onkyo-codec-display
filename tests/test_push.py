@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from app import Manager, Store, PushReceiver
+from app import Manager, Store, PushReceiver, Receiver
 
 def frame(message):
     payload=("!1"+message+"\x1a\r\n").encode()
@@ -33,8 +33,9 @@ class MockAVR:
         self.thread.start()
 
     def display(self):
-        value=self.menu if self.menu is not None else (self.name if self.active=="10" else self.cable_name if self.active=="01" else "NET").ljust(9)+"-32.0"
-        return "FLD"+value.encode().hex()
+        if self.menu is not None: return "FLD"+self.menu.encode().hex()
+        name=self.name if self.active=="10" else self.cable_name if self.active=="01" else "NET"
+        return "FLD"+(name.encode()[:9].ljust(9,b" ")+b"-32.0").hex()
 
     def push(self,message):
         with self.lock:
@@ -90,6 +91,20 @@ class MockAVR:
         self.thread.join(2)
 
 class TestPush(unittest.TestCase):
+    def test_unicode_rename_both_transports(self):
+        avr=MockAVR()
+        try:
+            for transport in (Receiver,PushReceiver):
+                receiver=transport("127.0.0.1",avr.port)
+                try:
+                    receiver.rename("10","◗◖")
+                    self.assertEqual((receiver.observed_name("10") if isinstance(receiver,PushReceiver) else receiver.name("10")).strip(),"◗◖")
+                    self.assertIn("sNMCSLBD NM◗◖",avr.commands)
+                finally:
+                    if isinstance(receiver,PushReceiver): receiver.close()
+        finally: avr.close()
+
+
     def test_persistent_session_idle_menu_resume_and_pause(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()

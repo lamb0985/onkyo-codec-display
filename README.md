@@ -4,11 +4,11 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.15.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.16.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
-- Live codec or listening-mode display with customizable nine-character names.
+- Live codec or listening-mode display with customizable nine-byte names.
 - Receiver-pushed updates, menu protection, and pause/resume.
 - Dashboard with receiver status, front-panel readback, power controls and input selection.
 - Per-input enable/disable, original-name backups, manual tests and restoration.
@@ -138,7 +138,7 @@ Default login: **admin / admin**. Change it immediately under Settings → WebUI
 
 ## Compatibility and limitations
 
-- TX-RZ50 displays up to nine name characters alongside volume. Use printable ASCII; native Dolby glyphs are not supported.
+- TX-RZ50 displays up to nine name bytes alongside volume. Printable Unicode is accepted as UTF-8, but glyph rendering depends on the receiver; native Dolby glyphs are not supported.
 - Pure Audio is excluded because it disables the display.
 - OCD cannot reliably determine silent HDMI audio or detect whether content is actively playing. It does not automatically restore the input name on silence.
 - Menu protection defers writes when the receiver is displaying menus or other temporary information. Updates depend on receiver firmware and its pushed status events.
