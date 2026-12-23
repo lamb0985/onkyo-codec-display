@@ -1,4 +1,4 @@
-import copy, hmac, secrets, json, logging, os, queue, re, socket, struct, threading, time, tempfile
+import base64, binascii, hashlib, copy, hmac, secrets, json, logging, os, queue, re, socket, struct, threading, time, tempfile
 from collections import deque
 from http.cookies import SimpleCookie, CookieError
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.18"
+VERSION = "0.2.19"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -225,6 +225,53 @@ def validate_auth(data,existing):
 def runtime_umask():
     return int(os.getenv("UMASK","002"),8)
 
+AVATAR_ICONS = ("initial", "person", "receiver")
+MAX_AVATAR_BYTES = 120000
+
+def validate_profile(data):
+    if not isinstance(data,dict) or set(data)!={"icon","image"} or data["icon"] not in AVATAR_ICONS:
+        raise ValueError("Invalid profile")
+    image=data["image"]
+    if image is not None:
+        if not isinstance(image,str) or len(image)>MAX_AVATAR_BYTES*4//3:
+            raise ValueError("Avatar is too large")
+        try: raw=base64.b64decode(image,validate=True)
+        except (ValueError,binascii.Error): raise ValueError("Invalid avatar encoding")
+        # Only bounded PNG images are served, never SVG or user-supplied MIME types.
+        if len(raw)<45 or len(raw)>MAX_AVATAR_BYTES or raw[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or raw[-12:]!=b"\x00\x00\x00\x00IEND\xaeB`\x82":
+            raise ValueError("Avatar must be a PNG image")
+        width,height=struct.unpack(">II",raw[16:24])
+        if not 1<=width<=128 or not 1<=height<=128:
+            raise ValueError("Avatar dimensions exceed 128 pixels")
+    return {"icon":data["icon"],"image":image}
+
+def panel_indicators(status):
+    """Derive a status preview only from observed main-zone data."""
+    if not status.get("connected") or status.get("power")!="on": return []
+    flags=[]
+    audio=status.get("panel_audio") or []
+    if len(audio)>5:
+        source,codec,_,_,mode,channels=audio[:6]
+        c=codec.lower(); m=mode.lower()
+        if c and c not in ("n/a","na","none","unknown","-"):
+            if source.upper().startswith("HDMI"): flags.append("HDMI")
+            elif any(x in source.lower() for x in ("optical","coaxial","digital")): flags.append("DIGITAL")
+            if "dolby" in c or "truehd" in c or c.startswith(("dd","ac-3","e-ac-3")): flags.append("DOLBY")
+            elif "dts" in c: flags.append("DTS")
+            elif "dsd" in c: flags.append("DSD")
+            elif "pcm" in c: flags.append("PCM")
+            if "dolby surround" in m or "dolby audio - surr" in m: flags.append("SURR")
+            if "neural:x" in m or "neural x" in m: flags.append("NEURAL:X")
+            if "thx" in m: flags.append("THX")
+        match=re.fullmatch(r"(1|2|3|4|5|7)\.([01])(?:\.([24]))?(?:\s*ch)?",channels.strip(),re.I)
+        if match:
+            bed,lfe,height=match.groups()
+            flags.extend({"1":["C"],"2":["FL","FR"],"3":["FL","C","FR"],"4":["FL","FR","SL","SR"],"5":["FL","C","FR","SL","SR"],"7":["FL","C","FR","SL","SR","SBL","SBR"]}[bed])
+            if lfe=="1":flags.append("SW")
+            if height:flags.extend(("HL","HR"))
+    if status.get("muted") is True:flags.append("MUTING")
+    return flags
+
 class Store:
     def __init__(self, directory):
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
@@ -235,6 +282,7 @@ class Store:
         self.settings.pop("restore_no_audio",None)  # retired; do not migrate its value
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
+        self.profile=validate_profile(self.load("profile.json",{"icon":"initial","image":None}))
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
         self.mappings = self.load("mappings.json", DEFAULT_MAPS)
         legacy_schema=self.settings.get("mapping_schema")!=2
@@ -286,7 +334,7 @@ class Store:
                     file.write(json.dumps(value,indent=2)+"\n")
                     file.flush()
                     os.fsync(file.fileno())
-                mode=0o600 if name=="auth.json" else 0o666 & ~runtime_umask()
+                mode=0o600 if name in ("auth.json","profile.json") else 0o666 & ~runtime_umask()
                 os.chmod(tmp,mode)
                 os.replace(tmp,path)
             finally:
@@ -564,12 +612,14 @@ class Manager:
         if self.power_off and code!="PWR": return
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
-            if self.status.get("active")!=value.upper(): self.brief_seen=None
+            if self.status.get("active")!=value.upper():
+                self.brief_seen=None; self.status["panel_audio"]=[]
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
         elif code=="IFA":
             fields=value.split(",")
+            self.status["panel_audio"]=fields
             self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         elif code=="FLD":
             try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
@@ -595,7 +645,7 @@ class Manager:
             self.power_off=value=="00"
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
-                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
+                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None)
                 self.menu_busy=False
                 self.original_transition=None
                 self.brief_seen=None
@@ -608,6 +658,8 @@ class Manager:
                 if self.transport:
                     for key in ("FLD","SLI","IFA","LMD"): self.transport.values.pop(key,None)
         elif code=="MVL": self.status["volume"]=value
+        elif code=="AMT": self.status["muted"]={"00":False,"01":True}.get(value)
+        if code in ("LMD","IFV"): self.status["panel_audio"]=[]
         if code=="LMD" and value=="11":
             self.event_due=None; self.reset_observation()
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
@@ -840,6 +892,7 @@ class Manager:
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
+        self.status["panel_audio"]=fields
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try:
             self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
@@ -1024,7 +1077,7 @@ class Manager:
                     with self.store.lock:
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
-                    self.status.update(active=None,power="unknown")
+                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None)
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     if self.brief_display is None: self.brief_seen=None
                     self.note("Connected; listening for receiver-pushed updates","waiting")
@@ -1088,12 +1141,16 @@ class Manager:
         with self.store.lock:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
             status=copy.deepcopy(self.status)
+            status["panel_indicators"]=panel_indicators(status)
+            status.pop("panel_audio",None)
             status["test_active"]=self.pending_test is not None or (self.preview is not None and self.preview["until"]>time.monotonic())
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
             status["control_pending"]=self.control_request is not None
             status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
-            return {"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
+            profile=self.store.profile
+            avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
+            return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -1169,6 +1226,10 @@ def handler(manager):
             if not self.signed_in():
                 return self.redirect("/login") if path=="/" else self.unauthorized()
             if path=="/api/state": return self.respond(200,manager.snapshot())
+            if path=="/api/avatar":
+                with manager.store.lock: image=manager.store.profile["image"]
+                if image is None:return self.respond(404,{"error":"No profile picture"})
+                return self.respond(200,base64.b64decode(image),"image/png")
             if path=="/api/export": return self.respond(200,manager.store.snapshot())
             files={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript"),"/banner.png":("banner.png","image/png")}
             if path in files:
@@ -1219,6 +1280,9 @@ def handler(manager):
                         if changed: sessions.clear()
                         manager.log("WebUI authentication settings updated")
                         return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()} if changed else None)
+                    elif path=="/api/profile":
+                        profile=validate_profile({"image":store.profile["image"],**data})
+                        store.save("profile.json",profile);store.profile=profile
                     elif path=="/api/settings":
                         new=validate_settings(data,store.settings)
                         if new["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Receiver already has saved input names; use a separate configuration for a different receiver")

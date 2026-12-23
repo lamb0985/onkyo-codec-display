@@ -77,6 +77,21 @@ class AuthTest(unittest.TestCase):
                 self.assertIn(b'id="logout"',call("/",cookie=cookie)[2])
                 self.assertEqual(call("/api/state",cookie=cookie)[0],200)
                 self.assertEqual(call("/api/settings",{"paused":True},cookie=cookie,headers={"Sec-Fetch-Site":"cross-site"})[0],403)
+                from test_profile_panel import PNG
+                self.assertEqual(call("/api/avatar")[0],401)
+                self.assertEqual(call("/api/avatar",cookie=cookie)[0],404)
+                self.assertEqual(call("/api/profile",{"icon":"receiver","image":PNG})[0],401)
+                self.assertEqual(call("/api/profile",{"icon":"receiver","image":PNG},cookie=cookie,headers={"Origin":"https://other.example"})[0],403)
+                self.assertEqual(call("/api/profile",{"icon":"receiver","image":PNG},cookie=cookie)[0],200)
+                code,headers,body=call("/api/avatar",cookie=cookie)
+                self.assertEqual((code,headers["Content-Type"],body),(200,"image/png",base64.b64decode(PNG)))
+                self.assertNotIn(PNG.encode(),call("/api/state",cookie=cookie)[2])
+                self.assertNotIn(PNG.encode(),call("/api/export",cookie=cookie)[2])
+                self.assertEqual(call("/api/profile",{"icon":"person"},cookie=cookie)[0],200)
+                self.assertEqual(call("/api/avatar",cookie=cookie)[0],200)
+                self.assertEqual(call("/api/profile",{"icon":"person","image":"bad"},cookie=cookie)[0],400)
+                self.assertEqual(call("/api/profile",{"icon":"person","image":None},cookie=cookie)[0],200)
+                self.assertEqual(call("/api/avatar",cookie=cookie)[0],404)
                 # Browser-cached Basic Auth cannot bypass login or logout.
                 basic={"Authorization":"Basic "+base64.b64encode(b"admin:admin").decode()}
                 self.assertIn(b'id="login-form"',call("/",headers=basic)[2])

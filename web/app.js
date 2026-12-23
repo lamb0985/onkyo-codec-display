@@ -9,10 +9,38 @@ const pending=()=>Object.fromEntries(Object.entries(drafts).map(([kind,rows])=>[
 const displayText=v=>String(v??"").replaceAll("\x12\x13","DD").replace(/[\x12\x13]/g,"?");
 const escapeHTML=v=>displayText(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const e=escapeHTML;
+const avatarSymbols={person:"👤",receiver:"▣"};
+function panelMarkup(s){
+ const active=new Set(s.connected&&s.power==="on"?(s.panel_indicators||[]):[]);
+ const lamp=(id,label=id)=>'<span class="lamp'+(active.has(id)?' lit':'')+(id==="MUTING"&&active.has(id)?' blink':'')+'" aria-label="'+e(label+(active.has(id)?' active':' not confirmed active'))+'">'+e(label)+'</span>';
+ return '<div class="display"><div class="speaker-lamps">'+[["HL","AB","HR"],["FL","C","FR"],["SL","SW","SR"],["SBL","","SBR"]].flat().map(id=>id?lamp(id):'<span></span>').join("")+'</div><div class="display-center"><div class="signal-lamps">'+["Z2","Z3","NET","USB","HDMI","DIGITAL"].map(id=>lamp(id)).join("")+'</div><div class="signal-lamps">'+[["DOLBY","Dolby"],["DTS","DTS"],["DSD","DSD"],["PCM","PCM"],["SURR","Surr"],["NEURAL:X","Neural:X"],["THX","THX"]].map(([id,label])=>lamp(id,label)).join("")+'</div><pre>'+e(s.connected&&s.power!=="standby"?(s.display||"—"):"—")+'</pre></div><div class="status-lamps">'+["RDS","TUNED","FM ST","SLEEP","AUTO STBY","MUTING"].map(id=>lamp(id)).join("")+'</div></div>';
+}
+function updateAvatar(){
+ const profile=state.profile||{},image=$("#avatar-image"),symbol=$("#avatar-symbol");
+ const url=profile.avatar?"/api/avatar?v="+encodeURIComponent(profile.avatar):"";
+ if(url&&image.getAttribute("src")!==url)image.src=url;
+ if(!url)image.removeAttribute("src");
+ image.hidden=!url;symbol.hidden=!!url;
+ symbol.textContent=avatarSymbols[profile.icon]||Array.from(state.auth.AUTH_USER||"?")[0].toUpperCase();
+}
+function resizeAvatar(file){
+ return new Promise((resolve,reject)=>{
+  if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){reject(Error("Choose a PNG, JPEG or WebP image under 10 MB"));return}
+  const url=URL.createObjectURL(file),img=new Image();
+  img.onload=()=>{try{
+   const canvas=document.createElement("canvas");canvas.width=canvas.height=96;
+   const side=Math.min(img.naturalWidth,img.naturalHeight);
+   if(!side)throw Error("Invalid picture");
+   canvas.getContext("2d").drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,96,96);
+   resolve(canvas.toDataURL("image/png").split(",")[1]);
+  }catch(err){reject(err)}finally{URL.revokeObjectURL(url)}};
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(Error("Unable to decode picture"))};img.src=url;
+ });
+}
 function toast(text){const el=$("#toast");el.textContent=text;el.style.display="block";clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>el.style.display="none",3500)}
 async function apiFetch(path,options){const r=await fetch(path,options);if(r.status===401){location.replace("/login");throw Error("Sign in required")}return r}
 async function post(path,data){try{const r=await apiFetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();if(!r.ok)throw Error(a.error||r.status);toast(path==="action"||path==="receiver-control"?"Action queued; check receiver and logs":"Saved");await refresh(true);return true}catch(err){toast(err.message);return false}}
-function updateHeader(){if(!state)return;const s=state.status,c=state.settings;$("#version").textContent=state.version;$("#logout").hidden=!state.auth.REQUIRE_AUTH;$("#receiver").textContent=s.model+" · "+(c.host||"Receiver not configured");$("#connection").textContent=s.connected?"Connected":c.paused?"Paused":"Disconnected";$("#connection").classList.toggle("online",s.connected);$("#pause").textContent=c.paused||s.test_active?"Resume":"Pause";
+function updateHeader(){if(!state)return;const s=state.status,c=state.settings;$("#version").textContent=state.version;$("#logout").hidden=!state.auth.REQUIRE_AUTH;updateAvatar();$("#receiver").textContent=s.model+" · "+(c.host||"Receiver not configured");$("#connection").textContent=s.connected?"Connected":c.paused?"Paused":"Disconnected";$("#connection").classList.toggle("online",s.connected);$("#pause").textContent=c.paused||s.test_active?"Resume":"Pause";
 const operation=$("#operation");operation.textContent=({monitoring:"Monitoring",paused:"Paused",testing:"Testing",menu_protection:"Menu protection",settling:"Waiting for stability",transition:"Showing original name",display_brief:"Showing display type",test_failed:"Test failed",disconnected:"Disconnected",waiting:"Waiting"})[s.operation]||"Waiting";operation.title=s.message||"";if(s.test_pending)operation.textContent="Test queued";else if(s.test_cleanup)operation.textContent=s.operation==="menu_protection"?"Menu protection":"Test ending";}
 function receiverControls(s,c){
  const disabled=(!c.host||s.control_pending)?" disabled":"";
@@ -29,7 +57,7 @@ function bindDisplayTiming(form){
 }
 function render(){if(!state)return;closeHelp();updateHeader();const s=state.status,c=state.settings;
 const root=$("#content");
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows the current front-panel text reported by the receiver.")+'</h2>'+'<div class="display"><small>ONKYO</small><pre>'+e(s.display||"—")+'</pre></div><div class="muted">'+e(s.message)+'</div></div><div class="stats">'+[["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]].map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>'+receiverControls(s,c);$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})}}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2>'+panelMarkup(s)+'<div class="muted">'+e(s.message)+'</div></div><div class="stats">'+[["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]].map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>'+receiverControls(s,c);$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})}}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td>'+e(v.current_name||"—")+'</td><td>'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";
@@ -56,6 +84,25 @@ function updateLogs(el){
 let refreshSequence=0;
 async function refresh(force=false){const seq=++refreshSequence;try{const r=await apiFetch("/api/state");if(!r.ok)throw Error("API unavailable");const next=await r.json();if(seq!==refreshSequence)return;state=next;updateHeader();if(page==="logs"&&$("#log-content"))updateLogs($("#log-content"));else if(force||page==="logs"||(page==="dashboard"&&document.activeElement?.id!=="receiver-input"&&!activeHelp))render()}catch(err){if(seq!==refreshSequence)return;$("#connection").textContent="Offline";$("#connection").classList.remove("online")}}
 $("#nav").onclick=ev=>{const b=ev.target.closest("[data-page]");if(!b)return;page=b.dataset.page;document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x===b));$("#title").textContent=b.textContent.trim().replace(/^\S+\s/,"");render()}
+let removePicture=false;
+$("#profile-button").onclick=()=>{
+ if(!state)return;
+ removePicture=false;$("#profile-icon").value=state.profile?.icon||"initial";
+ $("#profile-file").value="";$("#profile-remove").disabled=!state.profile?.avatar;
+ $("#profile-dialog").showModal();
+};
+$("#profile-cancel").onclick=()=>$("#profile-dialog").close();
+$("#profile-remove").onclick=()=>{removePicture=true;$("#profile-file").value="";$("#profile-remove").disabled=true;};
+$("#profile-file").onchange=()=>{removePicture=false;};
+$("#profile-form").onsubmit=async ev=>{
+ ev.preventDefault();const save=ev.submitter;if(save)save.disabled=true;
+ try{
+  const file=$("#profile-file").files[0];
+  const data={icon:$("#profile-icon").value};
+  if(file)data.image=await resizeAvatar(file);else if(removePicture)data.image=null;
+  if(await post("profile",data))$("#profile-dialog").close();
+ }catch(err){toast(err.message)}finally{if(save)save.disabled=false}
+};
 $("#logout").onclick=async()=>{try{const r=await apiFetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error("Logout failed");location.replace("/login")}catch(err){toast(err.message)}};
 $("#pause").onclick=()=>post("settings",{paused:!(state.settings.paused||state.status.test_active)});
 $("#content").onclick=async ev=>{const b=ev.target.closest("button");if(!b)return;if(b.dataset.map){mapping=b.dataset.map;render();return}const tr=b.closest("tr");if(!tr)return;const action=b.dataset.action,id=tr.dataset.id,name=tr.dataset.name;if(action==="save-input"){const original=tr.querySelector(".original").value;post("inputs",{id,enabled:tr.querySelector(".enabled").checked,...(original?{original_name:original}:{})})}if(action==="restore"&&confirm("Restore this input and pause automatic renaming?"))post("action",{id,action});if(action==="test"){const name=prompt("Test display name (maximum "+state.settings.name_limit+" UTF-8 bytes)");if(name)post("action",{id,action,name})}if(action==="test-map")post("action",{id:"active",action:"test",name:tr.querySelector(".mapping-value").value});if(action==="save-map"){const kind=mapping;if(await post("mappings",{kind,name,label:tr.querySelector(".mapping-value").value})){drafts[kind].delete(name);render()}}if(action==="delete-map"&&confirm("Delete mapping?")){const kind=mapping;if(await post("mappings",{kind,name,delete:true})){drafts[kind].delete(name);render()}}};

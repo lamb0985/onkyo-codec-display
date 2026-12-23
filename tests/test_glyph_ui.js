@@ -109,3 +109,21 @@ for(const view of [inputView,mappingView]){
 assert(mappingView.includes("Test: previews")&&mappingView.includes("Save: saves")&&mappingView.includes("Delete: removes"));
 assert(inputView.includes("Save: saves")&&inputView.includes("Restore: restores")&&inputView.includes("Test: temporarily"));
 console.log("PASS: one Actions help per table, no per-row action help");
+
+vm.runInContext(`
+const panel=panelMarkup({connected:true,power:"on",display:"<Atmos>",panel_indicators:["DOLBY","HDMI","FL","FR","MUTING"]});
+assert(panel.includes('aria-label="Dolby active"'));
+assert(panel.includes('aria-label="DTS not confirmed active"'));
+assert(panel.includes('class="lamp lit blink" aria-label="MUTING active"'));
+assert(panel.includes('&lt;Atmos&gt;'));
+assert.equal((panel.match(/class="lamp lit/g)||[]).length,5);
+assert(!panelMarkup({connected:false,power:"unknown",display:"stale",panel_indicators:[]}).includes("stale"));
+`,context);
+const html=fs.readFileSync("web/index.html","utf8"),css=fs.readFileSync("web/style.css","utf8");
+assert(html.includes('<div class="profile-controls"><button id="profile-button"'));
+assert(html.indexOf('id="logout"')>html.indexOf('id="profile-button"'));
+assert(html.includes('id="profile-file" type="file"'));
+assert(css.includes('margin:0 auto;align-self:flex-start'));
+assert(css.includes('grid-area:account'));
+assert(source.includes('canvas.width=canvas.height=96'));
+console.log("PASS: status indicator markup and account controls");

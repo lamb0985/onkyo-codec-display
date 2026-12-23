@@ -4,13 +4,13 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.18.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.19.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
 - Live codec or listening-mode display with customizable nine-byte names.
 - Receiver-pushed updates, menu protection, and pause/resume.
-- Dashboard with receiver status, front-panel readback, power controls and input selection.
+- Dashboard with receiver status, front-panel readback and status-derived indicators, power controls and input selection.
 - Per-input enable/disable, original-name backups, manual tests and restoration.
 - 40 listening-mode and 18 audio-codec mappings, with factory labels and bulk editing.
 - Optional timed display modes, configuration import/export, live logs and WebUI authentication.
@@ -134,7 +134,7 @@ Receiver settings and authentication saved in `/config` take precedence over ini
 
 ## Authentication and backups
 
-Default login: **admin / admin**. OCD opens a dedicated sign-in page and provides a Logout button. Sessions expire after 12 hours, on logout, or when the container restarts. Changing authentication settings invalidates existing sessions. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
+Default login: **admin / admin**. OCD opens a dedicated sign-in page and provides a top-right Logout button and customizable avatar. Uploaded profile pictures are stored separately in the persistent configuration directory and excluded from configuration exports. The display preview lights only indicators inferred from reported status; not all hardware icons are available over eISCP. Sessions expire after 12 hours, on logout, or when the container restarts. Changing authentication settings invalidates existing sessions. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
 
 ## Compatibility and limitations
 

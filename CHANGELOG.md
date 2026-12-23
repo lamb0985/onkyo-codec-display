@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.19: align WebUI pages at the top, move Logout to the top-right account controls, add persistent customizable avatars with PNG upload, and add status-derived TX-RZ50 display indicators. Unreported indicators remain unlit.
+
 - 0.2.18: complete the session authentication migration by removing API Basic authentication, using a dedicated /login route and Logout button, strengthening cookie flags, and updating the Docker smoke tests. Preserve existing credentials and HTTP HEAD/disconnect handling.
 
 - 0.2.17: dedicated WebUI login and sign out with expiring server-side sessions, existing credentials and explicit API Basic authentication preserved; handle client disconnects gracefully and support HTTP HEAD requests. Receiver processing is unchanged.
