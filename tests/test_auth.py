@@ -35,6 +35,89 @@ class AuthTest(unittest.TestCase):
         base={"REQUIRE_AUTH":True,"AUTH_USER":"admin","AUTH_PSWD":"admin"}
         for value in ({"AUTH_USER":"x:y"},{"AUTH_PSWD":""},{"REQUIRE_AUTH":"true"}):
             with self.assertRaises(ValueError):validate_auth(value,base)
+    def test_web_session_lifecycle(self):
+        with TemporaryDirectory() as temp, patch("app.DEFAULT_AUTH",{"REQUIRE_AUTH":True,"AUTH_USER":"admin","AUTH_PSWD":"admin"}):
+            store=Store(Path(temp));manager=Manager(store)
+            server=ThreadingHTTPServer(("127.0.0.1",0),handler(manager))
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            base=f"http://127.0.0.1:{server.server_port}"
+            def call(path, data=None, cookie=None, headers=None, method=None):
+                headers=dict(headers or {})
+                if cookie: headers["Cookie"]=cookie
+                body=None
+                if data is not None:
+                    headers["Content-Type"]="application/json"
+                    body=json.dumps(data).encode()
+                req=urllib.request.Request(base+path,headers=headers,data=body,method=method)
+                try: response=urllib.request.urlopen(req,timeout=4)
+                except urllib.error.HTTPError as error: response=error
+                with response: return response.code,response.headers,response.read()
+            try:
+                code,headers,body=call("/")
+                self.assertEqual(code,200)
+                self.assertIn(b'id="login-form"',body)
+                self.assertNotIn("WWW-Authenticate",headers)
+                self.assertEqual(call("/login.js")[0],200)
+                self.assertEqual(call("/",method="HEAD")[2],b"")
+                self.assertEqual(call("/api/state")[0],401)
+                self.assertEqual(call("/app.js")[0],401)
+                self.assertEqual(call("/api/login",{"username":"admin","password":"wrong"})[0],401)
+                self.assertEqual(call("/api/login",{"username":"admin","password":"admin"},headers={"Origin":"https://other.example"})[0],403)
+                credentials={"username":"admin","password":"admin"}
+                code,headers,body=call("/api/login",credentials,headers={"X-Forwarded-Proto":"https"})
+                self.assertEqual(code,200)
+                secure=headers["Set-Cookie"]
+                for flag in ("HttpOnly","SameSite=Lax","Secure","Max-Age=43200"):
+                    self.assertIn(flag,secure)
+                code,headers,body=call("/api/login",credentials)
+                self.assertEqual(code,200)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                self.assertNotIn("Secure",headers["Set-Cookie"])
+                self.assertIn(b'id="logout"',call("/",cookie=cookie)[2])
+                self.assertEqual(call("/api/state",cookie=cookie)[0],200)
+                self.assertEqual(call("/api/settings",{"paused":True},cookie=cookie,headers={"Sec-Fetch-Site":"cross-site"})[0],403)
+                # Browser-cached Basic Auth cannot bypass login or logout.
+                basic={"Authorization":"Basic "+base64.b64encode(b"admin:admin").decode()}
+                self.assertIn(b'id="login-form"',call("/",headers=basic)[2])
+                self.assertEqual(call("/api/state",headers={**basic,"Sec-Fetch-Site":"same-origin"})[0],401)
+                self.assertEqual(call("/api/state",headers=basic)[0],200)
+                code,headers,_=call("/api/logout",{},cookie=cookie)
+                self.assertEqual(code,200)
+                self.assertIn("Max-Age=0",headers["Set-Cookie"])
+                self.assertEqual(call("/api/state",cookie=cookie)[0],401)
+                self.assertIn(b'id="login-form"',call("/",cookie=cookie)[2])
+                with patch("app.SESSION_SECONDS",0):
+                    code,headers,_=call("/api/login",credentials)
+                    expired=headers["Set-Cookie"].split(";",1)[0]
+                    self.assertEqual(call("/api/state",cookie=expired)[0],401)
+                _,headers,_=call("/api/login",credentials)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                self.assertEqual(call("/api/auth",{"AUTH_PSWD":"new-password"},cookie=cookie)[0],200)
+                self.assertEqual(call("/api/state",cookie=cookie)[0],401)
+                self.assertEqual(call("/api/state",headers=basic)[0],401)
+                self.assertEqual(call("/api/login",{"username":"admin","password":"new-password"})[0],200)
+                newbasic={"Authorization":"Basic "+base64.b64encode(b"admin:new-password").decode()}
+                self.assertEqual(call("/api/auth",{"REQUIRE_AUTH":False},headers=newbasic)[0],200)
+                self.assertIn(b'id="logout"',call("/")[2])
+                self.assertEqual(call("/api/state")[0],200)
+            finally:
+                server.shutdown();server.server_close();thread.join()
+
+    def test_disconnected_response_is_ignored(self):
+        from unittest.mock import MagicMock
+        http_handler=handler(MagicMock())
+        request=object.__new__(http_handler)
+        request.command="GET"
+        request.send_response=MagicMock()
+        request.send_header=MagicMock()
+        request.end_headers=MagicMock()
+        request.wfile=MagicMock()
+        for error in (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
+            request.wfile.write.side_effect=error
+            request.respond(200,{"ok":True})
+        request.wfile.write.side_effect=ValueError
+        with self.assertRaises(ValueError): request.respond(200,{"ok":True})
+
     def test_api_auth_persistence_and_redaction(self):
         with TemporaryDirectory() as temp:
             with patch("app.DEFAULT_AUTH",{"REQUIRE_AUTH":True,"AUTH_USER":"admin","AUTH_PSWD":"admin"}):

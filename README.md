@@ -4,7 +4,7 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.16.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.17.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
@@ -126,7 +126,7 @@ Each timed mode accepts 1–300 seconds (default: 1 second).
 | TZ | UTC | Log timezone; change to your preferred timezone |
 | ONKYO_IP | empty | Receiver IP/hostname; configure in UI if not set |
 | WEBUI_PORT | 8080 | WebUI listening port; match the container-side mapping in bridge mode |
-| REQUIRE_AUTH | True | Initial HTTP Basic authentication setting |
+| REQUIRE_AUTH | True | Initial WebUI and API authentication setting |
 | AUTH_USER | admin | Authentication user |
 | AUTH_PSWD | admin | Initial password; change immediately |
 
@@ -134,7 +134,7 @@ Receiver settings and authentication saved in `/config` take precedence over ini
 
 ## Authentication and backups
 
-Default login: **admin / admin**. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
+Default login: **admin / admin**. The WebUI has a dedicated sign-in page and a Sign out button; existing API clients can continue to use explicit Basic authentication. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
 
 ## Compatibility and limitations
 

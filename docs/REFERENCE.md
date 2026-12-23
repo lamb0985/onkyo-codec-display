@@ -18,7 +18,7 @@ Manual tests temporarily suspend automatic naming and expire after 10 seconds, w
 
 Authentication is enabled by default with **admin / admin** on initial startup. Change these credentials immediately in Settings → WebUI authentication; do not expose OCD directly to the internet. Set `REQUIRE_AUTH=False` to disable it on first initialization. Environment variables initialize authentication only if `/config/auth.json` does not exist; saved values take precedence thereafter.
 
-The WebUI can change the username, password, and whether authentication is required. Password changes are applied immediately; sign in again with the new credentials. The password is never returned by the API or included in configuration exports or application logs.
+The WebUI can change the username, password, and whether authentication is required. Password changes are applied immediately and invalidate every active WebUI session; sign in again with the new credentials. The WebUI uses an HttpOnly, SameSite=Lax session cookie (Secure when accessed through an HTTPS reverse proxy forwarding X-Forwarded-Proto). Sessions expire after 12 hours or on restart. Sign out revokes the current session. Explicit HTTP Basic authentication remains available for non-browser API clients; browser requests use the session cookie without a native authentication prompt. The password is never returned by the API or included in configuration exports or application logs.
 
 To configure or recover access manually, edit `/config/auth.json` and restart OCD:
 
@@ -30,7 +30,7 @@ To configure or recover access manually, edit `/config/auth.json` and restart OC
 }
 ```
 
-The file contains plaintext credentials and is restricted to permission 0600. Keep the config directory private and protect backups. Basic authentication over plain HTTP is not encrypted; use a trusted LAN or HTTPS reverse proxy. Do not use the default credentials on an exposed interface.
+The file contains plaintext credentials and is restricted to permission 0600. Keep the config directory private and protect backups. Credentials and session cookies sent over plain HTTP are not encrypted; use a trusted LAN or HTTPS reverse proxy. Do not use the default credentials on an exposed interface.
 
 ## Environment variables
 
@@ -44,7 +44,7 @@ The deployment templates use the same nine environment variables below. Settings
 | TZ | UTC | Log timezone; change to your preferred timezone |
 | ONKYO_IP | empty | Receiver IP/hostname; configure in UI if not set |
 | WEBUI_PORT | 8080 | WebUI listening port; match the container-side mapping in bridge mode |
-| REQUIRE_AUTH | True | Initial HTTP Basic authentication setting |
+| REQUIRE_AUTH | True | Initial WebUI and API authentication setting |
 | AUTH_USER | admin | Authentication user |
 | AUTH_PSWD | admin | Initial password; change immediately |
 

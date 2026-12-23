@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.17: dedicated WebUI login and sign out with expiring server-side sessions, existing credentials and explicit API Basic authentication preserved; handle client disconnects gracefully and support HTTP HEAD requests. Receiver processing is unchanged.
+
 - 0.2.16: accept printable UTF-8 input names and mapping aliases, count encoded bytes in the WebUI, and recognize UTF-8 display readback in menu protection. Preserve existing storage limits, default aliases and legacy control-byte safeguards. Receiver glyph rendering varies.
 - 0.2.15: consolidated Input Management and Audio Mappings row-action help into a single Actions column tooltip; individual feature help remains unchanged.
 - 0.2.14: linked the OCD icon and banner to GitHub, renamed Display Priority to Display Type, and added mutually exclusive adjustable input-name and display-type timers.
