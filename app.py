@@ -1,4 +1,4 @@
-import base64, copy, hmac, secrets, json, logging, os, queue, re, socket, struct, threading, time, tempfile
+import copy, hmac, secrets, json, logging, os, queue, re, socket, struct, threading, time, tempfile
 from collections import deque
 from http.cookies import SimpleCookie, CookieError
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -6,7 +6,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.17"
+VERSION = "0.2.18"
+SESSION_SECONDS = 43200
+SESSION_COOKIE = "ocd_session"
+MAX_SESSIONS = 256
 TEST_SECONDS = 10
 TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
@@ -1113,14 +1116,10 @@ def validate_settings(data,existing):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
-SESSION_SECONDS = 12 * 60 * 60
-SESSION_LIMIT = 256
-SESSION_COOKIE = "ocd_session"
-
 def handler(manager):
+    # Only opaque random tokens are sent to clients; session state stays in memory.
+    # The store lock serializes login, revocation, and authenticated mutations.
     sessions = {}
-    store = manager.store
-
     class Handler(BaseHTTPRequestHandler):
         def session_token(self):
             try:
@@ -1128,101 +1127,98 @@ def handler(manager):
                 return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else ""
             except CookieError:
                 return ""
-
-        def authenticated(self, allow_basic=False):
-            with store.lock:
-                auth = store.auth
-                if not auth["REQUIRE_AUTH"]:
-                    return True
+        def signed_in(self):
+            with manager.store.lock:
+                if not manager.store.auth["REQUIRE_AUTH"]: return True
                 token = self.session_token()
-                if sessions.get(token, 0) > time.monotonic():
-                    return True
+                if sessions.get(token, 0) > time.monotonic(): return True
                 sessions.pop(token, None)
-                # Preserve explicitly authenticated API clients, not browser Basic Auth.
-                if allow_basic and not self.headers.get("Sec-Fetch-Site") and not self.headers.get("Origin"):
-                    expected = "Basic " + base64.b64encode(f'{auth["AUTH_USER"]}:{auth["AUTH_PSWD"]}'.encode()).decode()
-                    return hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected.encode())
                 return False
-
-        def session_cookie(self, token="", expires=0):
+        def session_cookie(self, token="", max_age=0):
+            # HTTPS reverse proxies normally set X-Forwarded-Proto; Cloudflare
+            # also supplies CF-Visitor. Plain HTTP remains usable on trusted LANs.
             secure = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower() == "https"
-            return f"{SESSION_COOKIE}={token}; Path=/; Max-Age={expires}; HttpOnly; SameSite=Lax" + ("; Secure" if secure else "")
-
+            try:
+                secure = secure or json.loads(self.headers.get("CF-Visitor", "{}")).get("scheme") == "https"
+            except (ValueError, AttributeError):
+                pass
+            return f"{SESSION_COOKIE}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict" + ("; Secure" if secure else "")
         def respond(self,status,data,mime="application/json",headers=None):
             body=json.dumps(data).encode() if mime=="application/json" else data
             try:
-                self.send_response(status)
-                self.send_header("Content-Type",mime)
-                self.send_header("Cache-Control","no-store")
-                self.send_header("X-Content-Type-Options","nosniff")
-                self.send_header("Content-Length",str(len(body)))
+                self.send_response(status); self.send_header("Content-Type",mime); self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(body)))
                 for key,value in (headers or {}).items(): self.send_header(key,value)
                 self.end_headers()
-                if self.command != "HEAD": self.wfile.write(body)
+                if self.command!="HEAD": self.wfile.write(body)
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                 pass  # A disconnected HTTP client must not disrupt receiver monitoring.
-
         def do_HEAD(self):
             self.do_GET()
-
+        def redirect(self,path):
+            return self.respond(303,b"","text/plain",{"Location":path})
+        def unauthorized(self):
+            return self.respond(401,{"error":"Sign in required"})
         def do_GET(self):
             path=urlsplit(self.path).path
-            if path == "/":
-                file = "index.html" if self.authenticated() else "login.html"
-                return self.respond(200,(WEB/file).read_bytes(),"text/html; charset=utf-8")
-            public = {"/login.js":("login.js","application/javascript"),"/style.css":("style.css","text/css")}
+            public={"/style.css":("style.css","text/css"),"/login.js":("login.js","application/javascript")}
+            if path=="/login":
+                if self.signed_in(): return self.redirect("/")
+                return self.respond(200,(WEB/"login.html").read_bytes(),"text/html; charset=utf-8")
             if path in public:
                 file,mime=public[path]; return self.respond(200,(WEB/file).read_bytes(),mime)
-            if not self.authenticated(allow_basic=path.startswith("/api/")):
-                return self.respond(401,{"error":"Sign in required"})
+            if not self.signed_in():
+                return self.redirect("/login") if path=="/" else self.unauthorized()
             if path=="/api/state": return self.respond(200,manager.snapshot())
             if path=="/api/export": return self.respond(200,manager.store.snapshot())
-            files={"/app.js":("app.js","application/javascript"),"/banner.png":("banner.png","image/png")}
+            files={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript"),"/banner.png":("banner.png","image/png")}
             if path in files:
                 file,mime=files[path]; return self.respond(200,(WEB/file).read_bytes(),mime)
             return self.respond(404,{"error":"Not found"})
-
         def do_POST(self):
             path=urlsplit(self.path).path
+            if path not in ("/api/login","/api/logout") and not self.signed_in(): return self.unauthorized()
             origin=self.headers.get("Origin")
-            if (origin and urlsplit(origin).netloc!=self.headers.get("Host")) or self.headers.get("Sec-Fetch-Site")=="cross-site":
-                return self.respond(403,{"error":"Cross-origin write rejected"})
+            if self.headers.get("Sec-Fetch-Site")=="cross-site" or (origin and urlsplit(origin).netloc!=self.headers.get("Host")): return self.respond(403,{"error":"Cross-origin write rejected"})
             if not self.headers.get("Content-Type","").startswith("application/json"):return self.respond(415,{"error":"JSON required"})
-            if path not in ("/api/login","/api/logout") and not self.authenticated(allow_basic=True):
-                return self.respond(401,{"error":"Sign in required"})
             try:
                 length=int(self.headers.get("Content-Length","0"))
                 if not 0<length<=262144:raise ValueError("Invalid request length")
                 data=json.loads(self.rfile.read(length)); path=urlsplit(self.path).path; store=manager.store
                 if not isinstance(data,dict):raise ValueError("Expected object")
                 if path=="/api/login":
-                    user,password=data.get("username"),data.get("password")
-                    if not isinstance(user,str) or not isinstance(password,str):
-                        raise ValueError("Username and password are required")
+                    token=None
                     with store.lock:
-                        auth=store.auth
-                        valid = hmac.compare_digest(user.encode(),auth["AUTH_USER"].encode()) & hmac.compare_digest(password.encode(),auth["AUTH_PSWD"].encode())
-                        if valid or not auth["REQUIRE_AUTH"]:
-                            now=time.monotonic()
-                            for token,expiry in list(sessions.items()):
-                                if expiry<=now: sessions.pop(token,None)
-                            sessions.pop(self.session_token(),None)
-                            while len(sessions)>=SESSION_LIMIT: sessions.pop(next(iter(sessions)))
-                            token=secrets.token_urlsafe(32)
-                            sessions[token]=now+SESSION_SECONDS
-                        else: token=None
+                        if not store.auth["REQUIRE_AUTH"]:
+                            return self.respond(200,{"ok":True})
+                        user,password=data.get("username"),data.get("password")
+                        if isinstance(user,str) and isinstance(password,str) and len(user)<=128 and len(password)<=1024:
+                            user_ok=hmac.compare_digest(user.encode(),store.auth["AUTH_USER"].encode())
+                            password_ok=hmac.compare_digest(password.encode(),store.auth["AUTH_PSWD"].encode())
+                            if user_ok and password_ok:
+                                now=time.monotonic()
+                                for expired,expiry in list(sessions.items()):
+                                    if expiry<=now: sessions.pop(expired,None)
+                                sessions.pop(self.session_token(),None)
+                                if len(sessions)>=MAX_SESSIONS:
+                                    sessions.pop(next(iter(sessions)))
+                                token=secrets.token_urlsafe(32)
+                                sessions[token]=now+SESSION_SECONDS
                     if token is None:
                         time.sleep(0.5)
-                        return self.respond(401,{"error":"Incorrect username or password"})
+                        return self.respond(401,{"error":"Invalid username or password"})
                     return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie(token,SESSION_SECONDS)})
-                if path=="/api/logout":
-                    with store.lock: sessions.pop(self.session_token(),None)
-                    return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()})
                 with store.lock:
+                    if path=="/api/logout":
+                        sessions.pop(self.session_token(),None)
+                        return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()})
+                    if not self.signed_in(): return self.unauthorized()
                     if path=="/api/auth":
                         updated=validate_auth(data,store.auth)
-                        store.save("auth.json",updated);store.auth=updated;sessions.clear()
+                        changed=updated!=store.auth
+                        store.save("auth.json",updated);store.auth=updated
+                        if changed: sessions.clear()
                         manager.log("WebUI authentication settings updated")
+                        return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()} if changed else None)
                     elif path=="/api/settings":
                         new=validate_settings(data,store.settings)
                         if new["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Receiver already has saved input names; use a separate configuration for a different receiver")

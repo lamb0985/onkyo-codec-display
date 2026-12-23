@@ -1,4 +1,5 @@
 import base64
+from http.cookies import SimpleCookie
 import json
 import stat
 import threading
@@ -58,7 +59,7 @@ class AuthTest(unittest.TestCase):
                 self.assertIn(b'id="login-form"',body)
                 self.assertNotIn("WWW-Authenticate",headers)
                 self.assertEqual(call("/login.js")[0],200)
-                self.assertEqual(call("/",method="HEAD")[2],b"")
+                self.assertEqual(call("/login",method="HEAD")[2],b"")
                 self.assertEqual(call("/api/state")[0],401)
                 self.assertEqual(call("/app.js")[0],401)
                 self.assertEqual(call("/api/login",{"username":"admin","password":"wrong"})[0],401)
@@ -67,7 +68,7 @@ class AuthTest(unittest.TestCase):
                 code,headers,body=call("/api/login",credentials,headers={"X-Forwarded-Proto":"https"})
                 self.assertEqual(code,200)
                 secure=headers["Set-Cookie"]
-                for flag in ("HttpOnly","SameSite=Lax","Secure","Max-Age=43200"):
+                for flag in ("HttpOnly","SameSite=Strict","Secure","Max-Age=43200"):
                     self.assertIn(flag,secure)
                 code,headers,body=call("/api/login",credentials)
                 self.assertEqual(code,200)
@@ -80,7 +81,7 @@ class AuthTest(unittest.TestCase):
                 basic={"Authorization":"Basic "+base64.b64encode(b"admin:admin").decode()}
                 self.assertIn(b'id="login-form"',call("/",headers=basic)[2])
                 self.assertEqual(call("/api/state",headers={**basic,"Sec-Fetch-Site":"same-origin"})[0],401)
-                self.assertEqual(call("/api/state",headers=basic)[0],200)
+                self.assertEqual(call("/api/state",headers=basic)[0],401)
                 code,headers,_=call("/api/logout",{},cookie=cookie)
                 self.assertEqual(code,200)
                 self.assertIn("Max-Age=0",headers["Set-Cookie"])
@@ -96,8 +97,9 @@ class AuthTest(unittest.TestCase):
                 self.assertEqual(call("/api/state",cookie=cookie)[0],401)
                 self.assertEqual(call("/api/state",headers=basic)[0],401)
                 self.assertEqual(call("/api/login",{"username":"admin","password":"new-password"})[0],200)
-                newbasic={"Authorization":"Basic "+base64.b64encode(b"admin:new-password").decode()}
-                self.assertEqual(call("/api/auth",{"REQUIRE_AUTH":False},headers=newbasic)[0],200)
+                _,headers,_=call("/api/login",{"username":"admin","password":"new-password"})
+                newcookie=headers["Set-Cookie"].split(";",1)[0]
+                self.assertEqual(call("/api/auth",{"REQUIRE_AUTH":False},cookie=newcookie)[0],200)
                 self.assertIn(b'id="logout"',call("/")[2])
                 self.assertEqual(call("/api/state")[0],200)
             finally:
@@ -125,15 +127,53 @@ class AuthTest(unittest.TestCase):
                 manager=Manager(store);server=ThreadingHTTPServer(("127.0.0.1",0),handler(manager))
                 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
                 base=f"http://127.0.0.1:{server.server_port}"
-                def call(path,credentials=None,data=None):
-                    headers={}
-                    if credentials:headers["Authorization"]="Basic "+base64.b64encode(credentials.encode()).decode()
+                tokens={}
+                def request(path,credentials=None,data=None,headers=None):
+                    headers=dict(headers or {})
+                    if credentials:headers["Cookie"]=tokens[credentials]
                     body=None
                     if data is not None:headers["Content-Type"]="application/json";body=json.dumps(data).encode()
-                    with urllib.request.urlopen(urllib.request.Request(base+path,headers=headers,data=body),timeout=2) as r:return json.load(r)
+                    return urllib.request.urlopen(urllib.request.Request(base+path,headers=headers,data=body),timeout=2)
+                def call(path,credentials=None,data=None,headers=None):
+                    with request(path,credentials,data,headers) as r:return json.load(r)
+                def login(credentials,headers=None):
+                    user,password=credentials.split(":",1)
+                    with request("/api/login",data={"username":user,"password":password},headers=headers) as response:
+                        cookie=response.headers["Set-Cookie"]
+                        parsed=SimpleCookie(cookie)
+                        tokens[credentials]="ocd_session="+parsed["ocd_session"].value
+                        self.assertTrue(parsed["ocd_session"]["httponly"])
+                        self.assertEqual(parsed["ocd_session"]["samesite"],"Strict")
+                        self.assertEqual(parsed["ocd_session"]["path"],"/")
+                        self.assertEqual(response.headers["Cache-Control"],"no-store")
+                        return parsed["ocd_session"]
                 try:
                     with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state")
                     self.assertEqual(error.exception.code,401)
+                    self.assertIsNone(error.exception.headers.get("WWW-Authenticate"))
+                    with request("/") as response:
+                        self.assertTrue(response.geturl().endswith("/login"))
+                        self.assertIn(b'Sign in',response.read())
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        call("/api/state",headers={"Authorization":"Basic "+base64.b64encode(b"admin:admin").decode()})
+                    self.assertEqual(error.exception.code,401)
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        login("admin:wrong")
+                    self.assertEqual(error.exception.code,401)
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        login("admin:admin",{"Origin":"https://other.example"})
+                    self.assertEqual(error.exception.code,403)
+                    self.assertTrue(login("admin:admin",{"X-Forwarded-Proto":"https"})["secure"])
+                    first=tokens["admin:admin"]
+                    self.assertTrue(call("/api/logout","admin:admin",{})["ok"])
+                    with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
+                    self.assertEqual(error.exception.code,401)
+                    self.assertFalse(login("admin:admin")["secure"])
+                    self.assertNotEqual(first,tokens["admin:admin"])
+                    with patch("app.time.monotonic",return_value=10**12):
+                        with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
+                        self.assertEqual(error.exception.code,401)
+                    login("admin:admin")
                     status=call("/api/state","admin:admin")
                     self.assertEqual(status["auth"],{"REQUIRE_AUTH":True,"AUTH_USER":"admin"})
                     self.assertNotIn("AUTH_PSWD",json.dumps(status))
@@ -184,11 +224,16 @@ class AuthTest(unittest.TestCase):
                     self.assertTrue(call("/api/auth","admin:admin",{"AUTH_USER":"newuser","AUTH_PSWD":"newpassword"})["ok"])
                     with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","admin:admin")
                     self.assertEqual(error.exception.code,401)
+                    login("newuser:newpassword")
                     self.assertEqual(call("/api/state","newuser:newpassword")["auth"]["AUTH_USER"],"newuser")
                     self.assertNotIn("newpassword",json.dumps(call("/api/state","newuser:newpassword")))
                     self.assertEqual(Store(Path(temp)).auth["AUTH_PSWD"],"newpassword")
                     self.assertTrue(call("/api/auth","newuser:newpassword",{"REQUIRE_AUTH":False})["ok"])
                     self.assertFalse(call("/api/state")["auth"]["REQUIRE_AUTH"])
+                    with request("/login") as response:self.assertTrue(response.geturl().endswith("/"))
+                    self.assertTrue(call("/api/auth",data={"REQUIRE_AUTH":True})["ok"])
+                    with self.assertRaises(urllib.error.HTTPError) as error:call("/api/state","newuser:newpassword")
+                    self.assertEqual(error.exception.code,401)
                     self.assertEqual(stat.S_IMODE((Path(temp)/"auth.json").stat().st_mode),0o600)
                 finally:
                     server.shutdown();server.server_close();thread.join()

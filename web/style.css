@@ -19,3 +19,11 @@
 .banner-link:focus-visible {outline:2px solid var(--purple);outline-offset:3px}
 .display-timing .duration {display:inline-flex;align-items:center;gap:6px}
 .display-timing input[type=number] {width:80px}
+
+.login-page {display:grid;place-items:center;padding:24px}
+.login-panel {width:min(100%,420px);margin:0;padding:30px}
+.login-panel .brand {margin-bottom:26px}
+.login-panel h1 {font-size:25px;margin:0 0 22px}
+.login-panel button {width:100%;margin-top:6px}
+#login-error {color:#ff9a9a;font-size:14px;overflow-wrap:anywhere}
+#logout[hidden] {display:none}

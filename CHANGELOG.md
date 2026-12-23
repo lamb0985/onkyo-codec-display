@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.18: complete the session authentication migration by removing API Basic authentication, using a dedicated /login route and Logout button, strengthening cookie flags, and updating the Docker smoke tests. Preserve existing credentials and HTTP HEAD/disconnect handling.
+
 - 0.2.17: dedicated WebUI login and sign out with expiring server-side sessions, existing credentials and explicit API Basic authentication preserved; handle client disconnects gracefully and support HTTP HEAD requests. Receiver processing is unchanged.
 
 - 0.2.16: accept printable UTF-8 input names and mapping aliases, count encoded bytes in the WebUI, and recognize UTF-8 display readback in menu protection. Preserve existing storage limits, default aliases and legacy control-byte safeguards. Receiver glyph rendering varies.

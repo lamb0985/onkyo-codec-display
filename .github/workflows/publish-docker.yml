@@ -54,6 +54,7 @@ jobs:
           python-version: '3.13'
       - run: python -m unittest discover -s tests -v
       - run: node --check web/app.js
+      - run: node --check web/login.js
       - run: node tests/test_glyph_ui.js
       - name: Validate PowerShell installer syntax
         shell: pwsh
@@ -68,24 +69,38 @@ jobs:
           docker build -t ocd-smoke .
           docker run -d --name ocd-smoke -p 127.0.0.1:18080:8090 -e WEBUI_PORT=8090 -e WEB_PORT=8080 -e ONKYO_IP=127.0.0.1 -e ONKYOIP=192.0.2.1 -e PUID=1234 -e PGID=123 -e UMASK=027 ocd-smoke
           trap 'docker logs ocd-smoke; docker rm -f ocd-smoke' EXIT
+          base=http://127.0.0.1:18080
+          jar=$(mktemp)
+          login() {
+            curl -fsS -c "$jar" -H 'Content-Type: application/json' -d "$1" "$base/api/login" >/dev/null
+          }
+          trap 'rm -f "$jar"; docker logs ocd-smoke; docker rm -f ocd-smoke' EXIT
           for attempt in {1..30}; do
-            if curl -fsS -u admin:admin http://127.0.0.1:18080/api/state >/dev/null; then break; fi
+            if curl -fsS "$base/login" >/dev/null; then break; fi
             sleep 1
           done
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/state)" = 401
-          curl -fsS -u admin:admin http://127.0.0.1:18080/api/state >/dev/null
-          curl -fsS -u admin:admin http://127.0.0.1:18080/api/state | python -c 'import json,sys; assert json.load(sys.stdin)["settings"]["host"] == "127.0.0.1"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/state")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin "$base/api/state")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 303
+          login '{"username":"admin","password":"admin"}'
+          curl -fsS -b "$jar" "$base/api/state" | python -c 'import json,sys; assert json.load(sys.stdin)["settings"]["host"] == "127.0.0.1"'
           docker exec ocd-smoke sh -c 'grep "^Uid:" /proc/1/status | grep -q 1234 && grep "^Gid:" /proc/1/status | grep -q 123'
           test "$(docker exec ocd-smoke stat -c '%u:%g:%a' /config/auth.json)" = 1234:123:600
           test "$(docker exec ocd-smoke stat -c '%u:%g:%a' /config/config.json)" = 1234:123:640
-          curl -fsS -u admin:admin -H 'Content-Type: application/json' -d '{"AUTH_PSWD":"smoke-test-new-password"}' http://127.0.0.1:18080/api/auth >/dev/null
+          curl -fsS -b "$jar" -H 'Content-Type: application/json' -d '{"AUTH_PSWD":"smoke-test-new-password"}' "$base/api/auth" >/dev/null
+          test "$(curl -s -b "$jar" -o /dev/null -w '%{http_code}' "$base/api/state")" = 401
+          login '{"username":"admin","password":"smoke-test-new-password"}'
           docker restart ocd-smoke
           for attempt in {1..30}; do
-            if curl -fsS -u admin:smoke-test-new-password http://127.0.0.1:18080/api/state >/dev/null; then break; fi
+            if curl -fsS "$base/login" >/dev/null; then break; fi
             sleep 1
           done
-          curl -fsS -u admin:smoke-test-new-password http://127.0.0.1:18080/api/state >/dev/null
-          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin http://127.0.0.1:18080/api/state)" = 401
+          test "$(curl -s -b "$jar" -o /dev/null -w '%{http_code}' "$base/api/state")" = 401
+          login '{"username":"admin","password":"smoke-test-new-password"}'
+          curl -fsS -b "$jar" "$base/api/state" >/dev/null
+          curl -fsS -b "$jar" -H 'Content-Type: application/json' -d '{}' "$base/api/logout" >/dev/null
+          test "$(curl -s -b "$jar" -o /dev/null -w '%{http_code}' "$base/api/state")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin"}' "$base/api/login")" = 401
   publish:
     needs: [test, changes]
     if: needs.changes.outputs.publish == 'true'
