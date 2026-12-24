@@ -43,13 +43,15 @@ function splashWaves(canvas){
 
 function startDisplay(){
  const mode=wirelessMode();
+ const appearance=wirelessAppearance();
  saveWirelessMode(mode);
+ saveWirelessAppearance(appearance);
  const panel=document.getElementById("wireless-panel");
  const splash=document.getElementById("wireless-splash");
  let label="",level="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
  function draw(){
   if(!splash.hidden)splashWaves(splash.querySelector("canvas"));
-  if(!panel.hidden)drawVfd(panel.querySelector(".vfd"),label,level,innerWidth<=innerHeight);
+  if(!panel.hidden)drawVfd(panel.querySelector(".vfd"),label,level,innerWidth<=innerHeight,appearance);
  }
  const receive=displayController((view,status)=>{
   const wasHidden=panel.hidden;

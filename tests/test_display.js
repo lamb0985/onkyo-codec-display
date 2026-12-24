@@ -5,6 +5,24 @@ context.localStorage.getItem=context.localStorage.get;
 for(const name of ["panel","vfd","display"])vm.runInContext(fs.readFileSync("web/"+name+".js","utf8"),context);
 vm.runInContext(`
 assert.equal(wirelessMode(),"mirror");
+assert.equal(wirelessAppearance().font,"matrix");
+assert.equal(wirelessAppearance().wrap,true);
+saveWirelessAppearance({font:"sans",wrap:false});
+assert.equal(wirelessAppearance().font,"sans");
+assert.equal(wirelessAppearance().wrap,false);
+location.search="?font=round&wrap=1";
+assert.equal(wirelessAppearance().font,"round");
+assert.equal(wirelessAppearance().wrap,true);
+location.search="?font=constructor&wrap=0";
+assert.equal(wirelessAppearance().font,"matrix");
+location.search="";
+for(const portrait of [false,true]){
+ const label="Dolby Atmos / Dolby TrueHD";
+ assert.equal(vfdRows(label,"-32.0",portrait,false).join("|"),label+"  -32.0");
+ assert.ok(vfdRows(label,"-32.0",portrait,true).length>1);
+ assert.equal(vfdRows(label,"-32.0",portrait,true).join(" "),label+" -32.0");
+ assert.equal(vfdRows("DTS-HD Master Audio -32.0","",portrait,false).length,1);
+}
 saveWirelessMode("codec");
 assert.equal(wirelessMode(),"codec");
 location.search="?mode=listening";

@@ -160,14 +160,21 @@ if(page==="wireless"){
  '<option value="listening">Full listening mode</option>'+
  '<option value="codec">Full audio codec</option></select>'+
  '<p class="muted" id="wireless-description"></p>'+
+ '<label for="wireless-font">Font</label><select id="wireless-font">'+
+ Object.entries(wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join("")+'</select>'+
+ '<label class="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
  const choice=$("#wireless-mode");
+ const font=$("#wireless-font"),wrap=$("#wireless-wrap"),appearance=wirelessAppearance();
  choice.value=wirelessMode();
- choice.onchange=()=>{
+ font.value=appearance.font;
+ wrap.checked=appearance.wrap;
+ choice.onchange=font.onchange=wrap.onchange=()=>{
   const mode=choice.value;
   saveWirelessMode(mode);
-  $("#wireless-launch").href="/display?mode="+mode;
+  saveWirelessAppearance({font:font.value,wrap:wrap.checked});
+  $("#wireless-launch").href="/display?mode="+mode+"&font="+font.value+"&wrap="+Number(wrap.checked);
   $("#wireless-description").textContent=mode==="mirror"?
    "Show the same text and indicators as the dashboard, including temporary messages.":
    "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume without using the input name. This does not change automatic renaming.";

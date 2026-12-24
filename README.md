@@ -4,7 +4,7 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.24.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.25.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
@@ -101,7 +101,7 @@ See the [installation guide](docs/INSTALLATION.md) for full instructions, includ
 ## Using OCD
 
 - **Dashboard:** monitor receiver activity, pause/resume automation, change inputs, select a listening mode compatible with the detected audio source, or control power. Live state streams to the WebUI; polling is only a fallback. Speaker layout, headphones and AVR settings may further restrict the available modes. The input selector uses saved custom names. A pending mode selection stays visible separately from the receiver-reported mode and display. OCD verifies the actual resulting mode, retains the last valid status during bounded DSP reconfiguration, and reports rejected or unconfirmed requests. Temporary listening-mode notifications do not count as setup menus; automatic renaming still waits for the normal input display. IMAX and Pure Audio are not directly selectable through OCD. Power On requires reachable network standby.
-- **Wireless Display:** select **Mirror receiver display**, **Full listening mode** or **Full audio codec**, then open the display. The selection is stored in that browser. Bookmark `/display` on your device. Tap to toggle native full screen where supported; use Back to return. Standby is black. A two-second OCD splash appears when the receiver powers on from standby. The display is read-only and does not change automatic renaming. To monitor without automatic renames, use **Pause** on the dashboard.
+- **Wireless Display:** select **Mirror receiver display**, **Full listening mode** or **Full audio codec**, then open the display. Choose a font (Dot matrix, Round dots, Block pixel, Studio mono or Clean sans). Turn off **Word wrap** to fit the entire readout on one line. The active display uses pure black. These choices are stored in that browser. Bookmark `/display` on your device. Tap to toggle native full screen where supported; use Back to return. Standby is black. A two-second OCD splash appears when the receiver powers on from standby. The display is read-only and does not change automatic renaming. To monitor without automatic renames, use **Pause** on the dashboard.
 - **Input Management:** review saved original names, select enabled inputs and test or restore names. Verify originals if an older installation already renamed your inputs. Manual Restore pauses automation; Resume re-enables it.
 - **Audio Mappings:** edit aliases for listening modes and codecs, preview a name for 10 seconds, save individually or use Save All Changes. Restore Defaults replaces both mapping categories. See the [default mappings](docs/AUDIO_MAPPINGS.md).
 - **Settings:** select **Display Type** (Listening mode or Audio codec), configure timed display and menu protection, manage authentication and import/export configuration.

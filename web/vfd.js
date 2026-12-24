@@ -11,8 +11,9 @@ const vfdFont={
  "{":"0008364100","|":"00007f0000","}":"0041360800","~":"0804081008","—":"0808080808","−":"0808080808"
 };
 
-function vfdRows(label,volume,portrait){
+function vfdRows(label,volume,portrait,wrap=true){
  const value=volume ? label+"  "+volume : label;
+ if(!wrap)return [value];
  if(!portrait && value.length<=18)return [value];
  if(volume && label.length<=18)return [label,volume];
  if(!volume && label.length<=(portrait?9:18))return [label];
@@ -30,14 +31,26 @@ function vfdRows(label,volume,portrait){
  return best;
 }
 
-function drawVfd(canvas,label,volume,portrait){
+function drawTextRows(ctx,rows,w,h,font){
+ const family=font==="mono"?'"Courier New",monospace':'system-ui,sans-serif';
+ const setSize=size=>{ctx.font="600 "+size+"px "+family};
+ setSize(100);
+ const width=Math.max(1,...rows.map(line=>ctx.measureText(line).width));
+ const size=Math.min(w*96/width,h/(rows.length*1.25));
+ setSize(size);
+ ctx.textAlign="center";ctx.textBaseline="middle";
+ rows.forEach((line,i)=>ctx.fillText(line,w/2,h/2+(i-(rows.length-1)/2)*size*1.25,w*.96));
+}
+
+function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true}={}){
  const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
  const d=Math.min(2,window.devicePixelRatio||1);
  canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
  const ctx=canvas.getContext("2d");
  ctx.scale(d,d);ctx.fillStyle="#a4edb3";
- const rows=vfdRows(label,volume,portrait);
+ const rows=vfdRows(label,volume,portrait,wrap);
+ if(font==="mono"||font==="sans")return drawTextRows(ctx,rows,w,h,font);
  const wide=Math.max(...rows.map(line=>Array.from(line).length));
  const pitch=Math.min(w/(wide*6-1),h/(rows.length*10-2));
  rows.forEach((line,row)=>{
@@ -55,7 +68,13 @@ function drawVfd(canvas,label,volume,portrait){
    for(let col=0;col<5;col++){
     const mask=parseInt(pattern.slice(col*2,col*2+2),16);
     for(let bit=0;bit<8;bit++)if(mask&(1<<bit)){
-     ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*pitch,pitch*.81,pitch*.81);
+     if(font==="round"){
+      ctx.beginPath();
+      ctx.arc(x+(col+.5)*pitch,y0+(bit+.5)*pitch,pitch*.425,0,Math.PI*2);
+      ctx.fill();
+     }else if(font==="block"){
+      ctx.fillRect(x+col*pitch,y0+bit*pitch,pitch+.05,pitch+.05);
+     }else ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*pitch,pitch*.81,pitch*.81);
     }
    }
   });

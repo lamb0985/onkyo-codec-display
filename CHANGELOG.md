@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.25: use pure black on the wireless display and startup splash. Add five font choices and a per-browser Word wrap toggle. Turn wrap off to scale the full readout to one line.
+
 - 0.2.24: add Wireless Display with a responsive dot-matrix readout, shared dashboard indicators, a black standby screen and a two-second power-on splash. Choose a front-panel mirror or the full codec or listening mode with volume per browser. The authenticated display stream is read-only and does not change input naming.
 
 - 0.2.23: add an always-visible Main-zone remote beside stacked Input, Listening Mode and live Volume controls below the receiver display. Add separate power buttons, mute, navigation, menu, input and volume steps, and listening-mode shortcuts. Keep saved custom input names, source filtering and menu protection.

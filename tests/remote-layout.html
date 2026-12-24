@@ -58,7 +58,17 @@ frame.onload=async()=>{
   d.querySelector('[data-page="wireless"]').click();
   const choice=d.querySelector("#wireless-mode");
   choice.value="listening";choice.dispatchEvent(new w.Event("change"));
-  check(d.querySelector("#wireless-launch").getAttribute("href")==="/display?mode=listening","Wireless mode selection");
+  const font=d.querySelector("#wireless-font"),wrap=d.querySelector("#wireless-wrap");
+  check(font.options.length===5&&font.value==="matrix"&&wrap.checked,"Wireless defaults");
+  font.value="round";font.dispatchEvent(new w.Event("change"));wrap.click();
+  check(d.querySelector("#wireless-launch").getAttribute("href")==="/display?mode=listening&font=round&wrap=0","Wireless options");
+  d.querySelector('[data-page="dashboard"]').click();
+  d.querySelector('[data-page="wireless"]').click();
+  check(d.querySelector("#wireless-font").value==="round"&&!d.querySelector("#wireless-wrap").checked,"Wireless preferences");
+  for(const width of sizes){
+   frame.style.width=width+"px";
+   check(box("#wireless-font").right<=width&&box("#wireless-wrap").width>=16,"Wireless layout "+width);
+  }
   check(commands.length===1,"Wireless selection sent a receiver command");
   result.textContent="PASS: remote layout and actions";
  }catch(error){result.textContent="FAIL: "+error.message}

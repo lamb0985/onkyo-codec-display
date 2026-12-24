@@ -28,6 +28,13 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   }
   const box=selector=>d.querySelector(selector).getBoundingClientRect();
   const canvas=d.querySelector(".vfd");
+  for(const id of ["wireless-panel","wireless-splash"]){
+   check(w.getComputedStyle(d.getElementById(id)).backgroundColor==="rgb(0, 0, 0)","Non-black "+id);
+  }
+  const readout=d.createElement("canvas");
+  readout.className="vfd";
+  readout.style.cssText="position:fixed;left:0;top:0;visibility:hidden;margin:0";
+  d.querySelector("#wireless-panel").append(readout);
   check(canvas&&d.querySelector("pre").textContent==="DTS-HD Master Audio -32.0","Audio text");
   check(d.querySelector('[aria-label="DTS active"]'),"Missing indicator");
   for(const [width,height] of [[320,568],[390,844],[568,320],[844,390],[1024,768],[1920,480]]){
@@ -40,6 +47,15 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
     check(r.left>=0&&r.top>=0&&r.right<=width+1&&r.bottom<=height+1,"Clipped "+element.textContent+" "+width);
    }
    check(canvas.width>0&&canvas.height>0,"Empty readout");
+   readout.style.width=canvas.clientWidth+"px";
+   readout.style.height=canvas.clientHeight+"px";
+   for(const font of ["matrix","round","block","mono","sans"]){
+    for(const wrap of [true,false]){
+     w.drawVfd(readout,"Dolby Atmos / Dolby TrueHD","-32.0",width<=height,{font,wrap});
+     const pixels=readout.getContext("2d").getImageData(0,0,readout.width,readout.height).data;
+     check(pixels.some((v,i)=>i%4===3&&v>0),"Empty "+font);
+    }
+   }
    for(const line of d.querySelectorAll(".signal-lamps"))check(line.scrollWidth<=line.clientWidth+1,"Indicator overflow "+width);
   }
   result.textContent="PASS: wireless display layout";

@@ -114,6 +114,8 @@
 
 .wireless-options{max-width:620px}
 .wireless-options select{width:100%;margin:8px 0 0}
+.wireless-options .wireless-wrap{display:flex;align-items:center;gap:9px;margin:18px 0;cursor:pointer}
+.wireless-wrap input{margin:0;width:18px;height:18px}
 .wireless-options p{line-height:1.5}
 .wireless-launch{display:inline-flex;padding:12px 18px;background:#51436d;border:1px solid #795da6;color:#f8f8f2;font-weight:600;border-radius:8px;text-decoration:none}
 .wireless-launch:hover,.wireless-launch:focus-visible{background:#634c89;outline:1px solid var(--purple)}

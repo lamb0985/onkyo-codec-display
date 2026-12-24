@@ -22,6 +22,23 @@ function saveWirelessMode(mode){
  if(!wirelessModes.includes(mode))return;
  try{localStorage.setItem("ocd-wireless-mode",mode)}catch{}
 }
+const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
+function wirelessAppearance(){
+ const query=new URLSearchParams(location.search);
+ const read=key=>{
+  if(query.has(key))return query.get(key);
+  try{return localStorage.getItem("ocd-wireless-"+key)}catch{return null}
+ };
+ const font=read("font");
+ return {font:Object.prototype.hasOwnProperty.call(wirelessFonts,font)?font:"matrix",wrap:read("wrap")!=="0"};
+}
+function saveWirelessAppearance({font,wrap}){
+ if(!Object.prototype.hasOwnProperty.call(wirelessFonts,font))return;
+ try{
+  localStorage.setItem("ocd-wireless-font",font);
+  localStorage.setItem("ocd-wireless-wrap",wrap?"1":"0");
+ }catch{}
+}
 function wirelessText(status,mode){
  if(mode==="mirror")return displayText(status.display||"—");
  return displayText(status[mode]||"—");
