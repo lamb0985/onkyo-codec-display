@@ -38,8 +38,8 @@ const rz50Icons={
 function rz50Artwork(id,w,h,label){
  const word=(value,x,width,size=7.7)=>'<text x="'+x+'" y="'+(h/2+size*.35)+'" font-size="'+size+'" textLength="'+width+'" lengthAdjust="spacingAndGlyphs">'+value+'</text>';
  let face=rz50Icons[id];
- if(id==="SURR")face='<g class="brand">'+dolbyMark+"</g>"+word("Surr",21,14,7.1);
- if(id==="NEURAL:X")face='<g class="brand">'+dtsMark+"</g>"+word("Neural:X",37,32,7.3);
+ if(id==="SURR")face=dolbyMark+word("Surr",21,14,7.1);
+ if(id==="NEURAL:X")face=dtsMark+word("Neural:X",37,32,7.3);
  if(id.startsWith("CURSOR_")){
   const vertical=id==="CURSOR_UP"||id==="CURSOR_DOWN";
   const pattern=vertical?["00100","01110","11111"]:["001","011","111","011","001"];
@@ -91,7 +91,7 @@ function panelMarkup(s){
 }
 // The server owns wireless settings; opening a display never writes preferences.
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-const wirelessDefaults={mode:"mirror",font:"matrix",wrap:true,revision:0};
+const wirelessDefaults={mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror"||status.mirror_message||!status[mode])return displayText(status.display||"—");
  return displayText(status[mode]);

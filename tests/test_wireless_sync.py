@@ -34,6 +34,12 @@ class WirelessSyncTests(unittest.TestCase):
             try:
                 post({"mode":"codec"},expected=401)
                 phone,screen=login(),login()
+                store.mappings["audio_codecs"]["Custom"]="Mine"
+                post({},phone,path="/api/factory-mappings")
+                self.assertEqual(store.mappings["listening_modes"]["All Channel Stereo"],"AllCh Stereo")
+                self.assertEqual(store.mappings["audio_codecs"]["Custom"],"Mine")
+                post({},phone,path="/api/default-mappings")
+                self.assertNotIn("Custom",store.mappings["audio_codecs"])
                 self.assertNotEqual(phone,screen)
                 display.request("GET","/api/display/events",headers={"Cookie":screen})
                 stream=display.getresponse()
@@ -54,6 +60,8 @@ class WirelessSyncTests(unittest.TestCase):
                 for invalid in ({"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
                     post(invalid,phone,expected=400)
                 self.assertEqual(manager.snapshot()["wireless"],latest)
+                latest=post({"hide_volume":True},phone)[0]["wireless"]
+                self.assertTrue(receive()["wireless"]["hide_volume"])
                 restarted=Manager(Store(Path(directory)))
                 self.assertEqual(restarted.snapshot()["wireless"],latest)
                 self.assertNotIn("wireless",restarted.display_snapshot())

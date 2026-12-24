@@ -15,6 +15,24 @@ class WirelessDisplayTest(unittest.TestCase):
         self.manager.handle_push(message,1,self.store.settings,self.store.inputs)
         return self.manager.display_snapshot()
 
+    def test_volume_changes_and_lamps(self):
+        from unittest.mock import patch
+        self.store.wireless["hide_volume"]=True
+        self.push("PWR01")
+        self.push("SLI10")
+        with patch("app.time.monotonic",return_value=1) as clock:
+            self.assertNotIn("volume_ms",self.push("MVL64"))
+            self.assertEqual(self.push("MVL65")["volume_ms"],3000)
+            clock.return_value=2
+            self.assertEqual(self.push("MVL65")["volume_ms"],2000)
+            clock.return_value=4
+            self.assertNotIn("volume_ms",self.manager.display_snapshot())
+        self.assertIn("WIFI",self.push("NDSW--")["panel_indicators"])
+        self.assertNotIn("WIFI",self.push("NDSE-W")["panel_indicators"])
+        self.store.settings["auto_standby_fallback"]=True
+        self.assertIn("AUTO STBY",self.manager.display_snapshot()["panel_indicators"])
+        self.assertNotIn("AUTO STBY",self.push("FLD"+"Auto Stby Off".encode().hex())["panel_indicators"])
+
     def test_real_audio_not_input_or_custom_alias(self):
         self.push("PWR01")
         self.push("SLI10")

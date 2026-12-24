@@ -41,6 +41,29 @@ function splashWaves(canvas){
  }
 }
 
+function wirelessReadout(status,appearance,overlay){
+ const mode=appearance.mode;
+ if(!appearance.hide_volume){
+  return [wirelessText(status,mode),mode==="mirror"||status.mirror_message||!status[mode]?"":String(status.volume_db??"")];
+ }
+ const display=status.display||"";
+ const volumeMessage=/^(?:vol(?:ume)?\s*)?[+\-−]?\d{1,3}(?:\.\d)?(?:\s*dB)?$/i.test(display.trim())||/^vol(?:ume)?\b/i.test(display);
+ if(status.mirror_message&&!volumeMessage)return [wirelessText(status,mode),""];
+ const input=display.replace(/\s*[+\-−]\d{1,3}\.\d(?:\s*dB)?\s*$/i,"").trim();
+ const name=(!volumeMessage&&input)||status.volume_input||"";
+ if(overlay)return [name,String(status.volume_db??"")];
+ if(mode!=="mirror"&&status[mode])return [wirelessText({...status,mirror_message:false},mode),""];
+ return [name||"—",""];
+}
+function volumeOverlay(render,delay=setTimeout,cancel=clearTimeout){
+ let timer;
+ return (view,status)=>{
+  cancel(timer);
+  const ms=view==="panel"&&status.wireless?.hide_volume?status.volume_ms:0;
+  render(view,status,ms>0);
+  if(ms>0)timer=delay(()=>render(view,status,false),ms);
+ };
+}
 function startDisplay(){
  let appearance=wirelessDefaults;
  const panel=document.getElementById("wireless-panel");
@@ -57,7 +80,7 @@ function startDisplay(){
    drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit});
   }
  }
- const receive=displayController((view,status)=>{
+ const receive=displayController(volumeOverlay((view,status,overlay)=>{
   const wasHidden=panel.hidden;
   panel.hidden=view!=="panel";splash.hidden=view!=="splash";
   if(view==="splash"){draw();return}
@@ -65,9 +88,7 @@ function startDisplay(){
   const next=status.wireless||wirelessDefaults;
   const changed=appearance.font!==next.font||appearance.wrap!==next.wrap;
   appearance=next;
-  const mode=appearance.mode;
-  const nextLabel=wirelessText(status,mode);
-  const nextLevel=mode==="mirror"||status.mirror_message||!status[mode]?"":String(status.volume_db??"");
+  const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
   const markup=panelMarkup({...status,display:nextLabel+(nextLevel?" "+nextLevel:"")});
   if(!wasHidden&&!changed&&markup===lastMarkup)return;
   label=nextLabel;level=nextLevel;
@@ -80,7 +101,7 @@ function startDisplay(){
    lastMarkup=markup;
   }
   draw();
- });
+ }));
  const offline=()=>receive({power:"unknown"});
  function signIn(){
   stream?.close();offline();

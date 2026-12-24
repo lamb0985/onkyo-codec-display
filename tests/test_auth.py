@@ -14,6 +14,22 @@ from app import Store,Manager,handler,validate_auth,receiver_address,receiver_po
 from entrypoint import runtime_config
 
 class AuthTest(unittest.TestCase):
+    def test_direct_private_subnets(self):
+        with TemporaryDirectory() as directory:
+            store=Store(Path(directory))
+            store.auth=validate_auth({"REQUIRE_AUTH":True,"local_subnets":["192.168.1.0/24","10.2.0.0/16"]},store.auth)
+            cls=handler(Manager(store))
+            client=cls.__new__(cls)
+            client.headers={}
+            for ip,allowed in (("192.168.1.3",True),("::ffff:10.2.1.5",True),("10.3.0.9",False),("127.0.0.1",False)):
+                client.client_address=(ip,1234)
+                self.assertEqual(client.signed_in(),allowed)
+            client.client_address=("192.168.1.3",1234)
+            client.headers={"X-Forwarded-For":"192.168.1.8"}
+            self.assertFalse(client.signed_in())
+            for invalid in ("0.0.0.0/0","10.2.3.4/24","127.0.0.0/8","bad"):
+                with self.assertRaises(ValueError): validate_auth({"local_subnets":[invalid]},store.auth)
+
     def test_environment_names(self):
         for variables, expected in (
             ({}, ("", 60128, 8080)),

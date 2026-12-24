@@ -72,5 +72,17 @@ send("on",2,"new boot");assert.equal(events.at(-1)[0],"splash");
 send("standby",2);assert.equal(events.at(-1)[0],"black");assert.equal(pending,null);
 send("on",3,"startup");assert.equal(events.at(-1)[0],"splash");
 send("unknown",3);assert.equal(events.at(-1)[0],"black");assert.equal(pending,null);
+{
+ const s={display:"DVD -32.0",volume_db:"-31.5",listening:"Dolby Surround",codec:"Dolby Atmos",wireless:{mode:"codec",hide_volume:true},volume_ms:3000};
+ let task,shown;
+ const render=volumeOverlay((view,state,overlay)=>{shown=wirelessReadout(state,state.wireless,overlay).join("|")},(fn,ms)=>{task=fn;return ms},()=>{task=null});
+ render("panel",s);assert.equal(shown,"DVD|-31.5");
+ render("panel",{...s,display:"Volume -31.5",volume_input:"DVD",mirror_message:true,volume_ms:1400});
+ assert.equal(shown,"DVD|-31.5");task();assert.equal(shown,"Dolby Atmos|");
+ assert.equal(wirelessReadout(s,{mode:"listening",hide_volume:true},false).join("|"),"Dolby Surround|");
+ assert.equal(wirelessReadout({...s,display:"Setup",mirror_message:true},s.wireless,true).join("|"),"Setup|");
+ assert.equal(wirelessReadout(s,{mode:"mirror",hide_volume:true},false).join("|"),"DVD|");
+ render("panel",s);render("black",s);assert.equal(task,null);
+}
 `,context);
 console.log("PASS: wireless modes, VFD fit, standby, startup and reconnect");

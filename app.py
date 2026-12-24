@@ -1,3 +1,4 @@
+import ipaddress
 import base64, binascii, hashlib, copy, hmac, secrets, json, logging, os, queue, re, socket, struct, threading, time, tempfile
 from collections import deque
 from http.cookies import SimpleCookie, CookieError
@@ -6,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.28"
+VERSION = "0.2.29"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -318,12 +319,29 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "auto_standby_fallback": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
+
+LOCAL_RANGES=tuple(ipaddress.ip_network(s) for s in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"))
+
+def local_subnets(entries):
+    if not isinstance(entries,list) or len(entries)>64:
+        raise ValueError("Provide up to 64 local subnets")
+    result=[]
+    for entry in entries:
+        if not isinstance(entry,str) or not re.fullmatch(r"[0-9a-fA-F:.]+(?:/\d{1,3})?",entry):
+            raise ValueError("Use private IP addresses or CIDR subnets")
+        net=ipaddress.ip_network(entry)
+        if not any(net.version==allowed.version and net.subnet_of(allowed) for allowed in LOCAL_RANGES):
+            raise ValueError("Only private IPv4 and unique-local IPv6 networks are allowed")
+        if str(net) not in result: result.append(str(net))
+    return result
 
 def validate_auth(data,existing):
     if not isinstance(data,dict): raise ValueError("Expected authentication settings object")
     out={**existing,**{k:v for k,v in data.items() if k in DEFAULT_AUTH}}
+    if "local_subnets" in data or "local_subnets" in existing:
+        out["local_subnets"]=local_subnets(data.get("local_subnets",existing.get("local_subnets",[])))
     if type(out["REQUIRE_AUTH"])!=bool: raise ValueError("REQUIRE_AUTH must be a boolean")
     user=out["AUTH_USER"]; password=out["AUTH_PSWD"]
     if not isinstance(user,str) or not 1<=len(user)<=128 or ":" in user or any(ord(c)<32 or ord(c)==127 for c in user):
@@ -368,11 +386,25 @@ def mirror_message(status,item,width):
                 or mode_overlay_matches(text,MODE_COMMANDS)
                 or bool(status.get("listening_mode") and mode_overlay_matches(text,[status["listening_mode"]])))
 
-def panel_indicators(status):
+def auto_standby_report(root):
+    # Only a named, explicit setting is evidence. Network standby is unrelated.
+    for node in root.iter():
+        fields=list(node.attrib.items())+[(node.tag,node.text)]
+        for key,value in fields:
+            if re.sub(r"[-_ ]","",key.lower())!="autostandby": continue
+            value=(value or "").strip().lower()
+            if value in ("1","01","on","true","enabled"): return True
+            if value in ("0","00","off","false","disabled"): return False
+    return None
+
+def panel_indicators(status,standby_fallback=False):
     """Derive a status preview only from observed main-zone data."""
     if not status.get("connected") or status.get("power")!="on": return []
     flags=[]
     if status.get("active")=="2B": flags.append("NET")
+    if status.get("wifi") is True: flags.append("WIFI")
+    standby=status.get("auto_standby")
+    if standby is True or (standby is None and standby_fallback): flags.append("AUTO STBY")
     audio=status.get("panel_audio") or []
     if len(audio)>5:
         source,codec,_,_,_,channels=audio[:6]
@@ -400,17 +432,18 @@ def panel_indicators(status):
     if status.get("muted") is True:flags.append("MUTING")
     return flags
 
-WIRELESS_DEFAULTS={"mode":"mirror","font":"matrix","wrap":True,"revision":0,"updated_at_ms":0}
+WIRELESS_DEFAULTS={"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"revision":0,"updated_at_ms":0}
 
 def wireless_settings(changes,existing):
     """Merge one client edit. Only the server assigns its order and timestamp."""
-    if not isinstance(changes,dict) or not changes or changes.keys()-{"mode","font","wrap"}:
-        raise ValueError("Expected wireless mode, font or wrap")
-    result={**existing,**changes}
+    if not isinstance(changes,dict) or not changes or changes.keys()-{"mode","font","wrap","hide_volume"}:
+        raise ValueError("Expected wireless mode, font, wrap or hide_volume")
+    result={**WIRELESS_DEFAULTS,**existing,**changes}
     if result["mode"] not in ("mirror","listening","codec"):
         raise ValueError("Invalid wireless mode")
     if result["font"] not in ("matrix","round","block","mono","sans"):
         raise ValueError("Invalid wireless font")
+    if type(result["hide_volume"]) is not bool: raise ValueError("Invalid hide volume setting")
     if type(result["wrap"]) is not bool:
         raise ValueError("Invalid wireless wrap")
     return result
@@ -420,12 +453,13 @@ class Store:
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.settings = self.load("config.json", DEFAULT_SETTINGS)
+        self.settings.setdefault("auto_standby_fallback",False)
         self.settings.pop("interval",None)  # obsolete settling delay
         self.settings.pop("add_padding",None)  # names are always unpadded
         self.settings.pop("restore_no_audio",None)  # retired; do not migrate its value
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
-        self.wireless=self.load("wireless.json",WIRELESS_DEFAULTS)
+        self.wireless={**WIRELESS_DEFAULTS,**self.load("wireless.json",{})}
         self.profile=validate_profile(self.load("profile.json",{"icon":"initial","image":None}))
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
         self.mappings = self.load("mappings.json", DEFAULT_MAPS)
@@ -500,6 +534,14 @@ def valid_label(value, limit=10):
     if not isinstance(value,str) or not value.strip() or not value.isprintable() or len(value.rstrip().encode("utf-8"))>limit:
         raise ValueError(f"Names must contain printable text (1–{limit} UTF-8 bytes; no control characters)")
     return value.rstrip()
+
+def mapping_label(kind,name,label,limit):
+    # The UI retains full factory names, including those longer than the input field.
+    if label and FACTORY_NAMES[kind].get(name)==label: return label
+    return valid_label(label,limit)
+
+def receiver_alias(label,limit):
+    return label.encode("utf-8")[:min(limit,9)].decode("utf-8","ignore").rstrip()
 
 def normal_display(display, name, width=14):
     name,display = name.strip(),display.strip()
@@ -612,7 +654,7 @@ class PushReceiver(Receiver):
                 if message.startswith(prefix): self.names[id]=message[len(prefix):]; break
             return
         # Name and discovery replies are not spontaneous audio/display events.
-        if key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR"): return
+        if key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR","NDS"): return
         changed=self.values.get(key)!=message
         if changed and key in ("SLI","LMD","IFV"): self.values.pop("IFA",None)
         self.values[key]=message
@@ -677,7 +719,7 @@ class PushReceiver(Receiver):
 class Manager:
     def __init__(self,store):
         self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","power":"unknown","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
-        self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
+        self.transport_discovered=False; self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
         self.pending_test=None; self.preview=None; self.control_generation=0
         self.stable_key=None; self.stable_reads=0
         self.transport=None
@@ -939,6 +981,9 @@ class Manager:
     def _handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
+        if code=="NDS":
+            self.status["wifi"]=value[:1].upper()=="W"
+            return
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             if self.status.get("active")!=value.upper():
@@ -958,6 +1003,8 @@ class Manager:
             try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
             except ValueError: display=""
             self.status["display"]=display
+            standby=re.fullmatch(r"AUTO\s*ST(?:BY|ANDBY)\s*[:=]?\s*(ON|OFF)",display,re.I)
+            if standby: self.status["auto_standby"]=standby[1].upper()=="ON"
             self.status["display_hex"]=value.upper()
             if settings["paused"] and not self.manual_work():
                 self.menu_busy=False; self.overlay_due=None
@@ -982,7 +1029,8 @@ class Manager:
                 self.display_wakeup+=1
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
-                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="")
+                self.network_queried=False; self.transport_discovered=False
+                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None)
                 self.menu_busy=False
                 self.clear_mode_overlay()
                 self.original_transition=None
@@ -994,8 +1042,12 @@ class Manager:
                 self.menu_busy=False
                 self.status["active"]=None
                 if self.transport:
-                    for key in ("FLD","SLI","IFA","LMD"): self.transport.values.pop(key,None)
-        elif code=="MVL": self.status["volume"]=value
+                    for key in ("FLD","SLI","IFA","LMD","NDS","MVL"): self.transport.values.pop(key,None)
+        elif code=="MVL":
+            previous=self.status.get("volume","")
+            if re.fullmatch(r"[0-9A-Fa-f]{2}",value) and re.fullmatch(r"[0-9A-Fa-f]{2}",previous) and value.upper()!=previous.upper():
+                self.status["volume_until"]=now+3
+            self.status["volume"]=value
         elif code=="AMT": self.status["muted"]={"00":False,"01":True}.get(value)
         if code=="LMD" and value!="11":
             # LMD is a notification, not a complete IFA report. Preserve
@@ -1062,6 +1114,8 @@ class Manager:
     def discover(self,r,host):
         try:
             raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(raw[raw.index("<"):].replace("\x12\x13","DD"))
+            reported=auto_standby_report(root)
+            if reported is not None: self.status["auto_standby"]=reported
             model=root.find(".//model")
             if model is not None and model.text: self.status["model"]=model.text
             with self.store.lock:
@@ -1267,8 +1321,11 @@ class Manager:
         except Exception: self.status["display"]=""
         if settings["paused"] and not self.manual_work():
             self.note("Paused; monitoring receiver updates","paused"); return
-        if self.identity!=settings["host"]:
-            self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation(); self.discover(r,settings["host"])
+        if self.identity!=settings["host"] or (pushed and not self.transport_discovered):
+            if self.identity!=settings["host"]:
+                self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation()
+            self.transport_discovered=True
+            self.discover(r,settings["host"])
         now=time.monotonic()
         with self.store.lock:
             if generation!=self.control_generation: return
@@ -1301,6 +1358,8 @@ class Manager:
         immediate=pushed and pending is None and preview is None and self.actions.empty()
         stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
+        if target and any(target in table.values() for table in FACTORY_NAMES.values()):
+            target=receiver_alias(target,settings["name_limit"])
         if not stable and not immediate:
             self.note("Waiting for two stable receiver readings","settling"); return
 
@@ -1445,7 +1504,8 @@ class Manager:
                     with self.store.lock:
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
-                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",display="")
+                    self.network_queried=False; self.transport_discovered=False
+                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.clear_mode_overlay()
                     if self.brief_display is None: self.brief_seen=None
@@ -1493,6 +1553,12 @@ class Manager:
                     self.handle_push(reply,now,settings,self.store.snapshot()["inputs"])
                     if self.status["power"]=="unknown": raise RuntimeError("Power state unavailable")
                     if self.power_off: continue
+                if not self.power_off and not self.network_queried and not self.menu_busy and not manual:
+                    # One non-blocking query per wake; subsequent changes arrive as pushes.
+                    if "NDS" not in transport.values: transport.transmit("NDSQSTN")
+                    # Establish a baseline so the first volume adjustment also triggers.
+                    if "MVL" not in transport.values: transport.transmit("MVLQSTN")
+                    self.network_queried=True
                 if self.event_due is not None and now>=self.event_due and not self.menu_busy and self.overlay_due is None and not self.power_off and self.event_budget>0:
                     self.event_due=None; self.event_budget-=1
                     self.poll(transport)
@@ -1530,6 +1596,11 @@ class Manager:
         result={"power":power,"wakeup":wakeup}
         if power!="on": return result
         result["wireless"]=wireless
+        if wireless.get("hide_volume"):
+            remaining=max(0,round((status.get("volume_until",0)-time.monotonic())*1000))
+            if remaining:
+                result["volume_ms"]=remaining
+                result["volume_input"]=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or ""
         fields=status.get("panel_audio") or []
         def audio_text(value):
             return "" if normalize(value) in ("","na","none","unknown") else value.strip()
@@ -1541,7 +1612,7 @@ class Manager:
             codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
         mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
         result.update(connected=True, active=status.get("active"), display=status.get("display",""),
-                      panel_indicators=panel_indicators(status), volume_db=volume_db(status),
+                      panel_indicators=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False)), volume_db=volume_db(status),
                       mirror_message=mirror, codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
         return result
 
@@ -1549,9 +1620,10 @@ class Manager:
         with self.loglock: logs=list(self.logbuf)
         with self.store.lock:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
+            if self.store.auth.get("local_subnets"): auth["local_subnets"]=self.store.auth["local_subnets"].copy()
             status=copy.deepcopy(self.status)
             status["volume_db"]=volume_db(status)
-            status["panel_indicators"]=panel_indicators(status)
+            status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
             audio=status.pop("panel_audio",[]) or []
             source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None
             status["mode_source"]=source
@@ -1584,7 +1656,8 @@ def validate_settings(data,existing):
     if result["priority"] not in ("CODEC","LISTENING_MODE"): raise ValueError("Invalid display mode")
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
-    for key in ("show_original_before_switch","show_display_type_briefly","menu_protection","paused"):
+    result.setdefault("auto_standby_fallback",False)
+    for key in ("show_original_before_switch","show_display_type_briefly","menu_protection","paused","auto_standby_fallback"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
@@ -1600,9 +1673,26 @@ def handler(manager):
                 return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else ""
             except CookieError:
                 return ""
+        def local_access(self):
+            with manager.store.lock:
+                auth=manager.store.auth
+                ranges=auth.get("local_subnets",())
+                if not ranges or not auth["REQUIRE_AUTH"]: return False
+            # Never grant a proxied request the trust of the proxy's LAN address.
+            if any(k.lower().startswith(("x-forwarded-","cf-")) or k.lower() in ("forwarded","x-real-ip","via","true-client-ip") for k in self.headers):
+                return False
+            peer=ipaddress.ip_address(self.client_address[0])
+            if peer.version==6 and peer.ipv4_mapped: peer=peer.ipv4_mapped
+            return any(peer in ipaddress.ip_network(net) for net in ranges)
+
+        def client_state(self):
+            data=manager.snapshot()
+            if self.local_access(): data["local_access"]=True
+            return data
+
         def signed_in(self):
             with manager.store.lock:
-                if not manager.store.auth["REQUIRE_AUTH"]: return True
+                if not manager.store.auth["REQUIRE_AUTH"] or self.local_access(): return True
                 token = self.session_token()
                 if sessions.get(token, 0) > time.monotonic(): return True
                 sessions.pop(token, None)
@@ -1632,7 +1722,7 @@ def handler(manager):
         def unauthorized(self):
             return self.respond(401,{"error":"Sign in required"})
         def stream_state(self,display=False):
-            snapshot=manager.display_snapshot if display else manager.snapshot
+            snapshot=manager.display_snapshot if display else self.client_state
             if self.command=="HEAD":
                 return self.respond(200,b"","text/event-stream; charset=utf-8")
             if not stream_slots.acquire(blocking=False):
@@ -1676,7 +1766,7 @@ def handler(manager):
                 return self.redirect("/login") if path=="/" else self.unauthorized()
             if path=="/api/display": return self.respond(200,manager.display_snapshot())
             if path=="/api/display/events": return self.stream_state(display=True)
-            if path=="/api/state": return self.respond(200,manager.snapshot())
+            if path=="/api/state": return self.respond(200,self.client_state())
             if path=="/api/events": return self.stream_state()
             if path=="/api/avatar":
                 with manager.store.lock: image=manager.store.profile["image"]
@@ -1765,7 +1855,7 @@ def handler(manager):
                         if kind=="listening_modes" and pure_audio(name): raise ValueError("Pure Audio turns off the display")
                         name=canonical_mapping_key(name,kind,store.mappings[kind])
                         if data.get("delete"):store.mappings[kind].pop(name,None)
-                        else:store.mappings[kind][name]=valid_label(data["label"],store.settings["name_limit"])
+                        else:store.mappings[kind][name]=mapping_label(kind,name,data["label"],store.settings["name_limit"])
                         store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/mappings-bulk":
                         updated=copy.deepcopy(store.mappings)
@@ -1776,9 +1866,14 @@ def handler(manager):
                             for name,label in changes.items():
                                 if name not in updated[kind]: raise ValueError("Mapping no longer exists: "+name)
                                 if kind=="listening_modes" and pure_audio(name): raise ValueError("Pure Audio turns off the display")
-                                updated[kind][name]=valid_label(label,store.settings["name_limit"])
+                                updated[kind][name]=mapping_label(kind,name,label,store.settings["name_limit"])
                         store.save("mappings.json",updated);store.mappings=updated
                         manager.control_generation+=1
+                    elif path=="/api/factory-mappings":
+                        updated=copy.deepcopy(store.mappings)
+                        for kind,table in FACTORY_NAMES.items(): updated[kind].update(table)
+                        store.save("mappings.json",updated)
+                        store.mappings=updated;manager.control_generation+=1
                     elif path=="/api/default-mappings":
                         store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
                         store.save("mappings.json",store.mappings);manager.control_generation+=1
@@ -1798,7 +1893,8 @@ def handler(manager):
                             for key,value in source_maps[kind].items():
                                 if not isinstance(key,str) or not key.strip() or len(key)>128:raise ValueError("Invalid mapping key")
                                 if kind=="listening_modes" and pure_audio(key): continue
-                                mappings[kind][canonical_mapping_key(key,kind,mappings[kind])]=valid_label(value,settings["name_limit"])
+                                name=canonical_mapping_key(key,kind,mappings[kind])
+                                mappings[kind][name]=mapping_label(kind,name,value,settings["name_limit"])
                         store.settings=settings;store.inputs=inputs;store.mappings=mappings
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
                         manager.identity=None;manager.control_generation+=1

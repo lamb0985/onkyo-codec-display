@@ -50,7 +50,7 @@ frame.onload=async()=>{
   const mute=d.querySelector("#front-panel [data-indicator=MUTING]");
   check(w.getComputedStyle(mute).color==="rgb(255, 72, 72)"&&mute.classList.contains("blink"),"Red MUTE");
   const surround=d.querySelector("#front-panel [data-indicator=SURR]");
-  check(w.getComputedStyle(surround.querySelector(".brand")).fill==="rgb(255, 72, 72)"&&
+  check(w.getComputedStyle(surround.querySelector("path")).fill==="rgb(164, 237, 179)"&&
         w.getComputedStyle(surround.querySelector("text")).fill==="rgb(164, 237, 179)","Surr colors");
   check(d.querySelector("#front-panel pre").dataset.unit==="dB","Dashboard unit");
   fontControl.value="sans";fontControl.dispatchEvent(new w.Event("change"));
