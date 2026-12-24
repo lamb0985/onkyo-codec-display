@@ -45,7 +45,9 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    check(!d.querySelector(".net-cursors"),"Cursors outside NET");
    check(a.right<=b.left&&row.bottom<=b.top,"Panel overlap "+width);
    const indicators=[...d.querySelectorAll(".signal-lamps .indicator")];
-   check(indicators.length===22&&indicators.at(-1).textContent==="MUTE","Indicator order");
+   const order="HEADPHONES|Z2|Z3|BLUETOOTH|WIFI|NET|USB|HDMI|DIGITAL|DOLBY|DTS|DSD|PCM|SURR|NEURAL:X|THX|RDS|TUNED|FM ST|SLEEP|AUTO STBY|MUTING";
+   check(indicators.map(el=>el.querySelector(".lamp").dataset.indicator).join("|")===order,"Indicator order");
+   check(indicators.at(-1).querySelector("svg text").textContent==="MUTE","Mute label");
    for(let i=1;i<indicators.length;i++){
     const previous=indicators[i-1].getBoundingClientRect(),current=indicators[i].getBoundingClientRect();
     check(previous.right<=current.left+1,"Indicator overlap "+width+" "+indicators[i].textContent);
