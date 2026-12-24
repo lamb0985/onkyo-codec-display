@@ -31,18 +31,31 @@ function vfdRows(label,volume,portrait,wrap=true){
  return best;
 }
 
-function drawTextRows(ctx,rows,w,h,font){
+function drawUnit(ctx,x,y,size){
+ ctx.font="600 "+size+"px system-ui,sans-serif";
+ ctx.textAlign="left";ctx.textBaseline="middle";
+ ctx.fillText("dB",x,y,size*1.55);
+}
+
+function drawTextRows(ctx,rows,w,h,font,unit){
  const family=font==="mono"?'"Courier New",monospace':'system-ui,sans-serif';
  const setSize=size=>{ctx.font="600 "+size+"px "+family};
  setSize(100);
- const width=Math.max(1,...rows.map(line=>ctx.measureText(line).width));
+ const widths=rows.map(line=>ctx.measureText(line).width);
+ const extra=unit?90:0;
+ const width=Math.max(1,...widths.slice(0,-1),widths.at(-1)+extra);
  const size=Math.min(w*96/width,h/(rows.length*1.25));
  setSize(size);
  ctx.textAlign="center";ctx.textBaseline="middle";
- rows.forEach((line,i)=>ctx.fillText(line,w/2,h/2+(i-(rows.length-1)/2)*size*1.25,w*.96));
+ rows.forEach((line,i)=>{
+  const y=h/2+(i-(rows.length-1)/2)*size*1.25;
+  const suffix=unit&&i===rows.length-1;
+  ctx.fillText(line,w/2-(suffix?extra*size/200:0),y,w*.96);
+  if(suffix)drawUnit(ctx,w/2+(widths[i]-extra)*size/200+size*.12,y+size*.16,size*.48);
+ });
 }
 
-function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true}={}){
+function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit=""}={}){
  const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
  const d=Math.min(4,window.devicePixelRatio||1);
@@ -50,13 +63,15 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true}={}){
  const ctx=canvas.getContext("2d");
  ctx.scale(canvas.width/w,canvas.height/h);ctx.fillStyle="#a4edb3";
  const rows=vfdRows(label,volume,portrait,wrap);
- if(font==="mono"||font==="sans")return drawTextRows(ctx,rows,w,h,font);
- const wide=Math.max(...rows.map(line=>Array.from(line).length));
- const pitch=Math.min(w/(wide*6-1),h/(rows.length*10-2));
+ if(font==="mono"||font==="sans")return drawTextRows(ctx,rows,w,h,font,unit);
+ const widths=rows.map(line=>Array.from(line).length*6-1);
+ const wide=Math.max(1,...widths.slice(0,-1),widths.at(-1)+(unit?6:0));
+ const pitch=Math.min(w/wide,h/(rows.length*10-2));
  rows.forEach((line,row)=>{
   const chars=Array.from(line);
-  const x0=(w-(chars.length*6-1)*pitch)/2;
-  const y0=(h-(rows.length*10-2)*pitch)/2+row*10*pitch;
+  const suffix=unit&&row===rows.length-1;
+  const x0=Math.max(0,(w-(widths[row]+(suffix?6:0))*pitch)/2);
+  const y0=Math.max(0,(h-(rows.length*10-2)*pitch)/2)+row*10*pitch;
   chars.forEach((c,i)=>{
    const pattern=vfdFont[c],x=x0+i*6*pitch;
    if(!pattern){
@@ -73,10 +88,11 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true}={}){
       ctx.arc(x+(col+.5)*pitch,y0+(bit+.5)*pitch,pitch*.425,0,Math.PI*2);
       ctx.fill();
      }else if(font==="block"){
-      ctx.fillRect(x+col*pitch,y0+bit*pitch,pitch+.05,pitch+.05);
+      ctx.fillRect(x+col*pitch,y0+bit*pitch,pitch,pitch);
      }else ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*pitch,pitch*.81,pitch*.81);
     }
    }
   });
+  if(suffix)drawUnit(ctx,x0+(widths[row]+.8)*pitch,y0+5*pitch,3.25*pitch);
  });
 }

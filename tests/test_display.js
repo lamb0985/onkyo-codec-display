@@ -33,21 +33,41 @@ const status={display:"DVD  -32.0",listening:"Dolby Surround",codec:"DTS-HD Mast
 assert.equal(wirelessText(status,"mirror"),"DVD  -32.0");
 assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");
 assert.equal(wirelessText(status,"listening"),"Dolby Surround");
-assert.equal(wirelessText({display:"DVD"},"codec"),"—");
+assert.equal(wirelessText({display:"DVD"},"codec"),"DVD");
+for(const mode of ["codec","listening"]){
+ for(const display of ["Volume -32.0","Setup","Muting","Stereo"]){
+  assert.equal(wirelessText({...status,display,mirror_message:true},mode),display);
+ }
+ assert.equal(wirelessText({...status,mirror_message:false},mode),status[mode]);
+}
+assert.equal(readoutUnit("Atmos-32.0"),"dB");
+assert.equal(readoutUnit("Volume -32.0 dB"),"");
+assert.equal(readoutUnit("Setup", "-32.0"),"");
+assert.equal(readoutUnit("Min","Min"),"");
 assert.equal(vfdRows("Atmos -32.0","",false).join(" "),"Atmos -32.0");
 assert.equal(vfdRows("DTS-HD Master Audio","-32.0",true).join(" "),"DTS-HD Master Audio -32.0");
 assert.equal(vfdRows("Dolby Digital Plus","-32.0",false).join(" "),"Dolby Digital Plus -32.0");
 for(let i=32;i<127;i++)assert.match(vfdFont[String.fromCharCode(i)],/^[a-f0-9]{10}$/);
 for(const [w,h] of [[168,180],[360,220],[360,120],[1400,210]]){
- const ctx={scale(){},fillRect(x,y,width,height){
+ const ctx={scale(){},beginPath(){},arc(){},fill(){},fillRect(x,y,width,height){
   assert(x>=0&&y>=0&&x+width<=w+0.01&&y+height<=h+0.01);
   this.count++;
- },count:0,fillText(){}};
+ },count:0,measureText(s){return {width:s.length*60}},fillText(text,x,y,limit){
+  if(text==="dB"){
+   assert(x>0&&x+limit<=w+.01&&y>0&&y<h);
+   this.units++;
+  }
+ },units:0};
  const canvas={clientWidth:w,clientHeight:h,getContext(){return ctx}};
  for(const label of ["Atmos -32.0","Dolby Digital Plus","DTS-HD High Resolution","DTS Neural:X + THX Cinema","All Channel Stereo"]){
   const before=ctx.count;
   drawVfd(canvas,label,"-32.0",w<h);
   assert(ctx.count>before);
+  for(const font of Object.keys(wirelessFonts))for(const wrap of [true,false]){
+   const start=ctx.units;
+   drawVfd(canvas,label,"-32.0",w<h,{font,wrap,unit:"dB"});
+   assert.equal(ctx.units,start+1);
+  }
  }
 }
 let events=[],pending=null;

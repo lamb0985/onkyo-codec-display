@@ -127,7 +127,9 @@ console.log("PASS: one Actions help per table, no per-row action help");
 vm.runInContext(`
 const panel=panelMarkup({connected:true,power:"on",display:"<Atmos>",panel_indicators:["DOLBY","HDMI","FL","FR","MUTING"]});
 assert(panel.includes('aria-label="Dolby active"'));
-assert(panel.includes('aria-label="DTS not confirmed active"'));
+assert(!panel.includes('data-indicator="DTS"'));
+assert(!panel.includes('data-indicator="SW"'));
+assert(panelMarkup({connected:true,power:"on",display:"Atmos-32.0"}).includes('data-unit="dB"'));
 assert(panel.includes('class="lamp lit blink" aria-label="MUTING active"'));
 assert(panel.includes('&lt;Atmos&gt;'));
 assert.equal((panel.match(/class="lamp lit/g)||[]).length,5);

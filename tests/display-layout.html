@@ -37,17 +37,19 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   d.querySelector("#wireless-panel").append(readout);
   check(canvas&&d.querySelector("pre").textContent==="DTS-HD Master Audio -32.0","Audio text");
   check(d.querySelector('[aria-label="DTS active"] svg path'),"Missing DTS mark");
+  check(!d.querySelector('[data-indicator="DOLBY"],[data-indicator="MUTING"]'),"Inactive indicators");
+  check(d.querySelector("pre").dataset.unit==="dB","Wireless unit");
   check(w.getComputedStyle(d.querySelector(".rz50")).backgroundColor==="rgb(0, 0, 0)","Wireless readout black");
   for(const [width,height] of [[320,568],[390,844],[568,320],[844,390],[1024,768],[1920,480]]){
    frame.width=width;frame.height=height;
    d.body.offsetWidth;w.dispatchEvent(new w.Event("resize"));
-   const a=box('[data-indicator="HR"]'),b=box(".display-center"),row=box('[data-indicator="HDMI"]');
+   const a=box('[data-indicator="FR"]'),b=box(".display-center"),row=box('[data-indicator="HDMI"]');
    check(!d.querySelector(".net-cursors"),"Cursors outside NET");
    check(a.right<=b.left&&row.bottom<=b.top,"Panel overlap "+width);
    const indicators=[...d.querySelectorAll(".signal-lamps .indicator")];
-   const order="HEADPHONES|Z2|Z3|BLUETOOTH|WIFI|NET|USB|HDMI|DIGITAL|DOLBY|DTS|DSD|PCM|SURR|NEURAL:X|THX|RDS|TUNED|FM ST|SLEEP|AUTO STBY|MUTING";
+   const order="HDMI|DTS";
    check(indicators.map(el=>el.querySelector(".lamp").dataset.indicator).join("|")===order,"Indicator order");
-   check(indicators.at(-1).querySelector("svg text").textContent==="MUTE","Mute label");
+   check(d.querySelectorAll(".speaker-lamps .lamp").length===2,"Inactive speaker");
    for(let i=1;i<indicators.length;i++){
     const previous=indicators[i-1].getBoundingClientRect(),current=indicators[i].getBoundingClientRect();
     check(previous.right<=current.left+1,"Indicator overlap "+width+" "+indicators[i].textContent);
@@ -61,7 +63,7 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    readout.style.height=canvas.clientHeight+"px";
    for(const font of ["matrix","round","block","mono","sans"]){
     for(const wrap of [true,false]){
-     w.drawVfd(readout,"Dolby Atmos / Dolby TrueHD","-32.0",width<=height,{font,wrap});
+     w.drawVfd(readout,"Dolby Atmos / Dolby TrueHD","-32.0",width<=height,{font,wrap,unit:"dB"});
      const pixels=readout.getContext("2d").getImageData(0,0,readout.width,readout.height).data;
      check(pixels.some((v,i)=>i%4===3&&v>0),"Empty "+font);
     }
@@ -70,8 +72,9 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   }
   const net=d.createElement("div");
   net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET"]});
-  check(net.querySelectorAll(".net-cursors .lamp").length===4,"Missing NET cursors");
-  check(!net.querySelector(".net-cursors .lit"),"Invented NET navigation state");
+  check(!net.querySelector(".net-cursors"),"Unreported cursors");
+  net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET","CURSOR_LEFT","CURSOR_RIGHT","CURSOR_UP","CURSOR_DOWN","MUTING"]});
+  check(net.querySelector("[data-indicator=MUTING] svg text").textContent==="MUTE","Mute label");
   check(net.querySelectorAll(".net-cursors rect").length===36,"Missing cursor segments");
   result.textContent="PASS: wireless display layout";
  }catch(error){result.textContent="FAIL: "+error.message}

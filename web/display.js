@@ -48,7 +48,7 @@ function startDisplay(){
  saveWirelessAppearance(appearance);
  const panel=document.getElementById("wireless-panel");
  const splash=document.getElementById("wireless-splash");
- let label="",level="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
+ let label="",level="",unit="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
  function draw(){
   if(!splash.hidden)splashWaves(splash.querySelector("canvas"));
   if(!panel.hidden){
@@ -57,7 +57,7 @@ function startDisplay(){
    const face=panel.querySelector(".rz50");
    face.classList.toggle("multiline",rows.length>1);
    face.style.setProperty("--lines",rows.length);
-   drawVfd(panel.querySelector(".vfd"),label,level,portrait,appearance);
+   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit});
   }
  }
  const receive=displayController((view,status)=>{
@@ -66,12 +66,13 @@ function startDisplay(){
   if(view==="splash"){draw();return}
   if(view!=="panel")return;
   const nextLabel=wirelessText(status,mode);
-  const nextLevel=mode==="mirror"?"":String(status.volume_db??"");
+  const nextLevel=mode==="mirror"||status.mirror_message||!status[mode]?"":String(status.volume_db??"");
   const markup=panelMarkup({...status,display:nextLabel+(nextLevel?" "+nextLevel:"")});
   if(!wasHidden&&markup===lastMarkup)return;
   label=nextLabel;level=nextLevel;
   if(markup!==lastMarkup){
    panel.innerHTML=markup;
+   unit=panel.querySelector("pre").dataset.unit;
    const canvas=document.createElement("canvas");
    canvas.className="vfd";canvas.setAttribute("aria-hidden","true");
    panel.querySelector(".display-center").append(canvas);

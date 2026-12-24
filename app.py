@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.26"
+VERSION = "0.2.27"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -148,21 +148,22 @@ DEFAULT_MAPS={"listening_modes":DEFAULT_MODES,"audio_codecs":DEFAULT_CODECS}
 LEGACY_MAPS={"listening_modes":LEGACY_MODES,"audio_codecs":LEGACY_CODECS}
 PREVIOUS_DEFAULT_MAPS = {'listening_modes': {'Dolby Atmos': 'DD Atmos', 'Dolby Surround': 'DD Surr', 'Dolby Digital': 'DD', 'Dolby Digital Plus': 'DD+', 'Dolby TrueHD': 'DD TrueHD', 'DTS': 'DTS', 'DTS:X': 'DTS:X', 'DTS Neural:X': 'Neural:X', 'DTS 96/24': 'DTS 96/24', 'DTS Express': 'DTS Exp', 'DTS-HD Master Audio': 'DTS-HD MA', 'DTS-HD High Resolution': 'DTS-HD HR', 'DTS-ES Discrete': 'DTS-ES Dis', 'DTS-ES Matrix': 'DTS-ES Mtx', 'IMAX DTS': 'IMAX DTS', 'IMAX DTS:X': 'IMAX DTS:X', 'IMAX Neural:X': 'IMAX NX', 'Stereo': 'Stereo', 'All Channel Stereo': 'All Stereo', 'Mono': 'Mono', 'Mono Music': 'Mono Music', 'Direct': 'Direct', 'Pure Audio': 'Pure Audio', 'Multichannel': 'Multich', 'PCM': 'PCM', 'DSD': 'DSD', 'THX Cinema': 'THX Cinema', 'THX Music': 'THX Music', 'THX Games': 'THX Games', 'THX Select Cinema': 'THX SelCin', 'THX Select Music': 'THX SelMus', 'THX Select Games': 'THX SelGam', 'Orchestra': 'Orchestra', 'Unplugged': 'Unplugged', 'Studio-Mix': 'Studio Mix', 'TV Logic': 'TV Logic', 'Theater-Dimensional': 'Theater-D', 'Game-Action': 'GameAction', 'Game-Rock': 'Game Rock', 'Game-RPG': 'Game RPG', 'Game-Sports': 'GameSports'}, 'audio_codecs': {'Dolby Atmos': 'DD Atmos', 'Dolby Digital': 'DD', 'Dolby Digital Plus': 'DD+', 'Dolby TrueHD': 'DD TrueHD', 'DTS': 'DTS', 'DTS:X': 'DTS:X', 'DTS 96/24': 'DTS 96/24', 'DTS Express': 'DTS Exp', 'DTS-HD Master Audio': 'DTS-HD MA', 'DTS-HD High Resolution': 'DTS-HD HR', 'DTS-ES Discrete': 'DTS-ES Dis', 'DTS-ES Matrix': 'DTS-ES Mtx', 'IMAX DTS': 'IMAX DTS', 'IMAX DTS:X': 'IMAX DTS:X', 'Multichannel PCM': 'MCH PCM', 'PCM': 'PCM', 'DSD': 'DSD', 'AAC': 'AAC'}}
 # TX-RZ50 Listening Modes and Descriptions, and manual pp. 188–190.
+
+# TX-RZ50 pp. 188–191: mode columns and input rows use different labels.
 FACTORY_NAMES = {
     "listening_modes": {**{name:name for name in DEFAULT_MODES},
         "Dolby Atmos":"Atmos", "Dolby Surround":"DSur", "Dolby Digital":"DD",
         "Dolby Digital Plus":"DD+", "Dolby TrueHD":"DTHD",
-        "DTS-HD Master Audio":"DTS-HD MSTR", "DTS-HD High Resolution":"DTS-HD HR",
+        "DTS-HD Master Audio":"DTS-HD Master", "DTS-HD High Resolution":"DTS-HD HR",
         "DTS-ES Discrete":"ES Discrete", "DTS-ES Matrix":"ES Matrix",
         "All Channel Stereo":"AllCh Stereo", "Multichannel":"Multich",
         "PCM":"PCM (Multich PCM)", "Theater-Dimensional":"T-D",
         "THX Select Cinema":"THX Sel Cin", "THX Select Music":"THX Sel Mus",
         "THX Select Games":"THX Sel Gam"},
-    "audio_codecs": {**{name:name for name in DEFAULT_CODECS},
+    "audio_codecs": {**{name:name for name in DEFAULT_CODECS if name!="AAC"},
         "Dolby Atmos":"ATMOS", "Dolby Digital":"DD", "Dolby Digital Plus":"DD+",
         "Dolby TrueHD":"DTHD", "DTS-HD Master Audio":"DTS-HD MSTR",
-        "DTS-HD High Resolution":"DTS-HD HR", "Multichannel PCM":"Multich PCM",
-        "AAC":"AAC"}
+        "DTS-HD High Resolution":"DTS-HD HR", "Multichannel PCM":"Multich PCM"}
 }
 def pure_audio(value):
     return normalize(value)=="pureaudio"
@@ -233,6 +234,7 @@ def mode_overlay_matches(display,modes):
     # Native Dolby icon bytes are display readback only, never sent as a name.
     text=display.replace("\x12\x13","").strip()
     text=re.sub(r"^DD\s+","",text,flags=re.I)
+    if text and canonical_name(text,"listening_modes") in modes: return True
     return bool(text) and any(normalize(text) in {
         normalize(name),normalize(FACTORY_NAMES["listening_modes"].get(name,name))
     } for name in modes)
@@ -353,6 +355,17 @@ def validate_profile(data):
             raise ValueError("Avatar dimensions exceed 128 pixels")
     return {"icon":data["icon"],"image":image}
 
+def mirror_message(status,item,width):
+    """Give live FLD messages priority, even while renaming is paused or disabled."""
+    text=status.get("display","").strip()
+    if not text: return False
+    name=next((item.get(key) for key in ("current_name","last_applied_name","original_name","factory_name") if item.get(key)),None)
+    if name and normal_display(re.sub(r"\s*dB$","",text,flags=re.I),name,width): return False
+    # Before the first name readback, recognize only explicit receiver messages.
+    return bool(name or re.match(r"^(?:volume|vol\b|mute|muting|setup|menu|dialognorm|info|tuning|zone\s*[23])",text,re.I)
+                or re.fullmatch(r"[+-]?\d{1,3}\.\d(?:\s*dB)?",text,re.I)
+                or mode_overlay_matches(text,MODE_COMMANDS))
+
 def panel_indicators(status):
     """Derive a status preview only from observed main-zone data."""
     if not status.get("connected") or status.get("power")!="on": return []
@@ -360,18 +373,22 @@ def panel_indicators(status):
     if status.get("active")=="2B": flags.append("NET")
     audio=status.get("panel_audio") or []
     if len(audio)>5:
-        source,codec,_,_,mode,channels=audio[:6]
-        c=codec.lower(); m=mode.lower()
-        if c and c not in ("n/a","na","none","unknown","-"):
+        source,codec,_,_,_,channels=audio[:6]
+        c=normalize(canonical_name(codec,"audio_codecs") or codec)
+        m=normalize(reported_mode(audio))
+        # A listening mode can upmix a different source (e.g. PCM + Dolby Surround).
+        if c and c not in ("na","none","unknown"):
             if source.upper().startswith("HDMI"): flags.append("HDMI")
             elif any(x in source.lower() for x in ("optical","coaxial","digital")): flags.append("DIGITAL")
-            if "dolby" in c or "truehd" in c or c.startswith(("dd","ac-3","e-ac-3")): flags.append("DOLBY")
-            elif "dts" in c: flags.append("DTS")
-            elif "dsd" in c: flags.append("DSD")
-            elif "pcm" in c: flags.append("PCM")
-            if "dolby surround" in m or "dolby audio - surr" in m: flags.append("SURR")
-            if "neural:x" in m or "neural x" in m: flags.append("NEURAL:X")
-            if "thx" in m: flags.append("THX")
+            if c.startswith(("dolby","atmos","truehd","dd","ac3","eac3","dthd")): flags.append("DOLBY")
+            elif c.startswith(("dts","imaxdts")): flags.append("DTS")
+            elif c.startswith("dsd"): flags.append("DSD")
+            elif c.endswith("pcm"): flags.append("PCM")
+        if m.startswith(("dolbysurround","dolbyaudiosurr","dsur","dsthx","surr")):
+            flags.append("SURR")
+        if "neuralx" in m or m.startswith(("nxthx","imaxnx")):
+            flags.append("NEURAL:X")
+        if "thx" in m: flags.append("THX")
         match=re.fullmatch(r"(1|2|3|4|5|7)\.([01])(?:\.([24]))?(?:\s*ch)?",channels.strip(),re.I)
         if match:
             bed,lfe,height=match.groups()
@@ -1478,6 +1495,8 @@ class Manager:
         with self.store.lock:
             status=copy.deepcopy(self.status)
             wakeup=self.display_wakeup
+            item=self.store.inputs.get(status.get("active"),{})
+            mirror=mirror_message(status,item,self.store.settings["display_width"])
         power=status.get("power") if status.get("connected") else "unknown"
         result={"power":power,"wakeup":wakeup}
         if power!="on": return result
@@ -1493,7 +1512,7 @@ class Manager:
         mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
         result.update(connected=True, active=status.get("active"), display=status.get("display",""),
                       panel_indicators=panel_indicators(status), volume_db=volume_db(status),
-                      codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
+                      mirror_message=mirror, codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
         return result
 
     def snapshot(self):

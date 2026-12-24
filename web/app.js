@@ -134,8 +134,8 @@ function fontOptions(){
 function drawDashboardReadout(){
  const canvas=$("#front-panel .vfd");
  if(!canvas)return;
- const text=$("#front-panel pre").textContent;
- drawVfd(canvas,text,"",false,{font:$("#dashboard-font").value,wrap:false});
+ const readout=$("#front-panel pre");
+ drawVfd(canvas,readout.textContent,"",false,{font:$("#dashboard-font").value,wrap:false,unit:readout.dataset.unit});
 }
 function updateDashboardPanel(s){
  const front=$("#front-panel"),markup=panelMarkup(s);
@@ -203,7 +203,7 @@ if(page==="wireless"){
   $("#wireless-launch").href="/display?mode="+mode+"&font="+font.value+"&wrap="+Number(wrap.checked);
   $("#wireless-description").textContent=mode==="mirror"?
    "Show the same text and indicators as the dashboard, including temporary messages.":
-   "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume without using the input name. This does not change automatic renaming.";
+   "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume. Temporary receiver messages take priority. This does not change automatic renaming.";
  };
  choice.onchange();
 }

@@ -38,8 +38,8 @@ const rz50Icons={
 function rz50Artwork(id,w,h,label){
  const word=(value,x,width,size=7.7)=>'<text x="'+x+'" y="'+(h/2+size*.35)+'" font-size="'+size+'" textLength="'+width+'" lengthAdjust="spacingAndGlyphs">'+value+'</text>';
  let face=rz50Icons[id];
- if(id==="SURR")face=dolbyMark+word("Surr",21,14,7.1);
- if(id==="NEURAL:X")face=dtsMark+word("Neural:X",37,32,7.3);
+ if(id==="SURR")face='<g class="brand">'+dolbyMark+"</g>"+word("Surr",21,14,7.1);
+ if(id==="NEURAL:X")face='<g class="brand">'+dtsMark+"</g>"+word("Neural:X",37,32,7.3);
  if(id.startsWith("CURSOR_")){
   const vertical=id==="CURSOR_UP"||id==="CURSOR_DOWN";
   const pattern=vertical?["00100","01110","11111"]:["001","011","111","011","001"];
@@ -60,28 +60,34 @@ function rz50Artwork(id,w,h,label){
  }
  return '<svg aria-hidden="true" viewBox="0 0 '+w+' '+h+'" fill="currentColor" text-anchor="middle">'+face+'</svg>';
 }
+function readoutUnit(text,level){
+ // Signed FLD levels can run directly against a nine-byte input name.
+ if(/\d\s*dB$/i.test(text))return "";
+ if(level!=="Min" && level!=null && level!=="" && Number.isFinite(Number(level)) && text.endsWith(String(level)))return "dB";
+ return /[+\-−]\d{1,2}\.\d$/.test(text)?"dB":"";
+}
 function panelMarkup(s){
  const online=s.connected&&s.power==="on";
  const active=new Set(online?(s.panel_indicators||[]):[]);
- const net=online&&s.active==="2B";
+ const net=online&&s.active==="2B"&&rz50Cursors.some(([id])=>active.has(id));
  const lamp=([id,x,y,w,h,label=id])=>{
-  const on=active.has(id),blink=id==="MUTING"&&on;
+  if(!active.has(id))return "";
+  const blink=id==="MUTING";
   const top=y-58;
   const rect="left:"+100*x/579+"%;top:"+100*top/68+"%;width:"+100*w/579+"%;height:"+100*h/68+"%;";
-  return '<span class="indicator" style="'+rect+'"><span class="lamp'+(on?' lit':'')+(blink?' blink':'')+
-    '" aria-label="'+e((id==="MUTING"?"MUTING":label)+(on?' active':' not confirmed active'))+
+  return '<span class="indicator" style="'+rect+'"><span class="lamp lit'+(blink?' blink':'')+
+    '" aria-label="'+e((id==="MUTING"?"MUTING":label)+' active')+
     '" role="img" data-indicator="'+id+'">'+rz50Artwork(id,w,h,label)+'</span></span>';
  };
  const speakers=rz50Speakers.map(slot=>{
   if(slot[0]!=="AB")return lamp(slot);
-  if(active.has("A"))return lamp(["A",36,73,7,7]);
-  if(active.has("B"))return lamp(["B",43,73,7,7]);
+  if(active.has("A")||active.has("B"))return lamp(["A",36,73,7,7])+lamp(["B",43,73,7,7]);
   return lamp(slot);
  }).join("");
  const text=displayText(s.connected&&s.power!=="standby"?(s.display||"—"):"—");
  return '<div class="display rz50"><div class="rz50-face"><div class="signal-lamps">'+rz50Strip.map(lamp).join("")+'</div>'+
   '<div class="speaker-lamps">'+speakers+'</div>'+(net?'<div class="net-cursors">'+rz50Cursors.map(lamp).join("")+'</div>':'')+
-  '</div><div class="display-center"><pre>'+e(text)+'</pre></div></div>';
+  '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'">'+e(text)+'</pre></div></div>';
 }
 // Each browser chooses its own output without changing the receiver or the mappings.
 const wirelessModes=["mirror","listening","codec"];
@@ -116,6 +122,6 @@ function saveWirelessAppearance({font,wrap}){
  }catch{}
 }
 function wirelessText(status,mode){
- if(mode==="mirror")return displayText(status.display||"—");
- return displayText(status[mode]||"—");
+ if(mode==="mirror"||status.mirror_message||!status[mode])return displayText(status.display||"—");
+ return displayText(status[mode]);
 }
