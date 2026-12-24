@@ -62,6 +62,9 @@ class AuthTest(unittest.TestCase):
                 self.assertEqual(call("/login",method="HEAD")[2],b"")
                 self.assertEqual(call("/api/state")[0],401)
                 self.assertEqual(call("/app.js")[0],401)
+                self.assertIn(b'id="login-form"',call("/display")[2])
+                for path in ("/api/display","/api/display/events","/display.js","/display.css","/panel.js","/vfd.js"):
+                    self.assertEqual(call(path,method="HEAD")[0],401)
                 self.assertEqual(call("/api/login",{"username":"admin","password":"wrong"})[0],401)
                 self.assertEqual(call("/api/login",{"username":"admin","password":"admin"},headers={"Origin":"https://other.example"})[0],403)
                 credentials={"username":"admin","password":"admin"}
@@ -75,6 +78,11 @@ class AuthTest(unittest.TestCase):
                 cookie=headers["Set-Cookie"].split(";",1)[0]
                 self.assertNotIn("Secure",headers["Set-Cookie"])
                 self.assertIn(b'id="logout"',call("/",cookie=cookie)[2])
+                self.assertIn(b'id="wireless-panel"',call("/display",cookie=cookie)[2])
+                self.assertIn(b'id="wireless-panel"',call("/login?display",cookie=cookie)[2])
+                status=json.loads(call("/api/display",cookie=cookie)[2])
+                self.assertEqual(set(status),{"power","wakeup"})
+                self.assertEqual(call("/api/display/events",cookie=cookie,method="HEAD")[1]["Content-Type"],"text/event-stream; charset=utf-8")
                 self.assertEqual(call("/api/state",cookie=cookie)[0],200)
                 self.assertEqual(call("/api/settings",{"paused":True},cookie=cookie,headers={"Sec-Fetch-Site":"cross-site"})[0],403)
                 from test_profile_panel import PNG

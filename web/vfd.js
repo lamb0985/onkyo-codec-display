@@ -1,0 +1,63 @@
+// Original 5-column dot patterns for the wireless readout. Each byte is a
+// column, low bit first. Lower-case descenders use the eighth row.
+const vfdFont={
+ " ":"0000000000","!":"00005f0000",'"':"0007000700","#":"147f147f14","$":"242a7f2a12","%":"2313086462","&":"3649552250","'":"0005030000",
+ "(":"001c224100",")":"0041221c00","*":"14083e0814","+":"08083e0808",",":"0080600000","-":"0808080808",".":"0000606000","/":"2010080402",
+ "0":"3e5149453e","1":"00427f4000","2":"4261514946","3":"2141454b31","4":"1814127f10","5":"2745454539","6":"3c4a494930","7":"0171090503","8":"3649494936","9":"064949291e",
+ ":":"0000363600",";":"0080660000","<":"0814224100","=":"1414141414",">":"0041221408","?":"0201510906","@":"324979413e",
+ A:"7e1111117e",B:"7f49494936",C:"3e41414122",D:"7f4141221c",E:"7f49494941",F:"7f09090901",G:"3e4149497a",H:"7f0808087f",I:"00417f4100",J:"2040413f01",K:"7f08142241",L:"7f40404040",M:"7f020c027f",N:"7f0408107f",O:"3e4141413e",P:"7f09090906",Q:"3e4151215e",R:"7f09192946",S:"2649494932",T:"01017f0101",U:"3f4040403f",V:"1f2040201f",W:"3f4038403f",X:"6314081463",Y:"0708700807",Z:"6151494543",
+ "[":"007f414100","\\":"0204081020","]":"0041417f00","^":"0402010204","_":"4040404040","`":"0001020400",
+ a:"2054545478",b:"7f48444438",c:"3844444420",d:"384444487f",e:"3854545418",f:"087e090102",g:"98a4a4a478",h:"7f08040478",i:"00447d4000",j:"4084807d00",k:"7f10284400",l:"00417f4000",m:"7c04180478",n:"7c08040478",o:"3844444438",p:"fc28242418",q:"18242428fc",r:"7c08040408",s:"4854545420",t:"043f444020",u:"3c4040207c",v:"1c2040201c",w:"3c4030403c",x:"4428102844",y:"9ca0a0907c",z:"4464544c44",
+ "{":"0008364100","|":"00007f0000","}":"0041360800","~":"0804081008","—":"0808080808","−":"0808080808"
+};
+
+function vfdRows(label,volume,portrait){
+ const value=volume ? label+"  "+volume : label;
+ if(!portrait && value.length<=18)return [value];
+ if(volume && label.length<=18)return [label,volume];
+ if(!volume && label.length<=(portrait?9:18))return [label];
+ // Keep each word intact. A long unbroken name scales down instead of clipping.
+ let best=[label],score=label.length;
+ const spaces=/ +/g;
+ let match;
+ while((match=spaces.exec(label))!==null){
+  const a=label.slice(0,match.index),b=label.slice(match.index+match[0].length);
+  if(a && b && Math.max(a.length,b.length)<score){
+   best=[a,b];score=Math.max(a.length,b.length);
+  }
+ }
+ if(volume)best.push(volume);
+ return best;
+}
+
+function drawVfd(canvas,label,volume,portrait){
+ const w=canvas.clientWidth,h=canvas.clientHeight;
+ if(!w||!h)return;
+ const d=Math.min(2,window.devicePixelRatio||1);
+ canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+ const ctx=canvas.getContext("2d");
+ ctx.scale(d,d);ctx.fillStyle="#a4edb3";
+ const rows=vfdRows(label,volume,portrait);
+ const wide=Math.max(...rows.map(line=>Array.from(line).length));
+ const pitch=Math.min(w/(wide*6-1),h/(rows.length*10-2));
+ rows.forEach((line,row)=>{
+  const chars=Array.from(line);
+  const x0=(w-(chars.length*6-1)*pitch)/2;
+  const y0=(h-(rows.length*10-2)*pitch)/2+row*10*pitch;
+  chars.forEach((c,i)=>{
+   const pattern=vfdFont[c],x=x0+i*6*pitch;
+   if(!pattern){
+    // Keep user-defined non-ASCII input glyphs readable instead of replacing them.
+    ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(c,x+pitch*2.5,y0+pitch*3.5,5*pitch);
+    return;
+   }
+   for(let col=0;col<5;col++){
+    const mask=parseInt(pattern.slice(col*2,col*2+2),16);
+    for(let bit=0;bit<8;bit++)if(mask&(1<<bit)){
+     ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*pitch,pitch*.81,pitch*.81);
+    }
+   }
+  });
+ });
+}

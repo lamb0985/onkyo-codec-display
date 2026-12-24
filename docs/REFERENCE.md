@@ -5,6 +5,7 @@
 ## WebUI
 
 - Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels. Power On/Off and the main-zone input dropdown send explicit receiver controls on the existing connection, including when automation is paused. Power On requires reachable network standby; if the receiver is disconnected from the network it cannot be powered on by OCD. Unsupported rename sources remain selectable without enabling name writes.
+- Wireless Display: choose a per-browser display mode, then open `/display`. Mirror uses the same received front-panel text and indicators as the dashboard. Full listening mode and Full audio codec use the receiver's audio report, not the input name or an editable alias. Known abbreviations are expanded; unknown values are shown as received, or as a dash when unavailable. Volume appears when available. The nine-byte limit applies only to the physical receiver, not this display.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
 - Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Printable Unicode is accepted as UTF-8; default labels fit the nine-byte front-panel space. Unsupported glyphs may not render.
 - Settings: receiver IP and port, Display Type, mutually exclusive timed display options, menu protection, pause/resume.
@@ -13,6 +14,12 @@
 - Backup and restore: export or import configuration and reset mappings to defaults.
 
 Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore pauses automatic renaming; use Resume in the header to resume. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
+
+### Wireless display behavior
+
+The browser stores the selected mode locally. Use `/display?mode=mirror`, `/display?mode=listening` or `/display?mode=codec` to select it explicitly. Tap the screen to toggle native fullscreen if available; otherwise the page fills the browser viewport. A screen wake lock is requested if the browser supports it.
+
+The page uses the authenticated, read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. Use Pause to suspend automatic renaming while retaining monitoring. The screen stays black on standby or loss of receiver status. Only a detected transition from standby to on plays the two-second splash. Opening an already active display does not simulate a new power-on.
 
 ## Authentication
 
@@ -67,7 +74,7 @@ The entrypoint starts as root only to prepare the /config directory and OCD-owne
 
 ## Behavior and limitations
 
-OCD maintains a persistent eISCP connection and waits for receiver-pushed status changes instead of periodic polling. It evaluates relevant updates immediately, without a configurable settling delay, and sends bounded status queries at startup, after relevant events, for explicit actions and to finish settling or preview cleanup. Pause closes the connection and cancels queued automatic work; explicitly requested manual actions can temporarily connect. Choose Listening mode or Audio codec under **Display Type**. Both timed display options are off by default and mutually exclusive:
+OCD maintains a persistent eISCP connection and waits for receiver-pushed status changes instead of periodic polling. It evaluates relevant updates immediately, without a configurable settling delay, and sends bounded status queries at startup, after relevant events, for explicit actions and to finish settling or preview cleanup. Pause suspends automatic renaming and keeps monitoring receiver updates. Explicit manual actions remain available. Choose Listening mode or Audio codec under **Display Type**. Both timed display options are off by default and mutually exclusive:
 
 - **Show Input Name briefly:** show the saved original input name (not the factory name) for the configured duration before switching to the latest selected audio alias. Skip the original-name write if it is already displayed.
 - **Show Display Type briefly:** show the selected audio alias when it changes or when a supported input becomes active, then restore its saved original input name after the configured duration. Repeated receiver updates with the same alias do not re-trigger the display. A new alias during the hold starts a new timer. Menu protection, standby or Pause can defer restoration until a safe receiver reading; an inactive temporary name is restored when a supported active input permits safe writes.

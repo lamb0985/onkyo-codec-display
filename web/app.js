@@ -6,15 +6,7 @@ const mappingCount=n=>n+"/"+mappingLimit()+(n>mappingLimit()?" (clips)":"");
 const help=(label,text)=>'<button type="button" class="feature-help" aria-label="Help: '+e(label)+'" aria-expanded="false" data-help="'+e(text)+'">?</button>';
 const fieldHelp=(label,text)=>'<span class="help-label">'+e(label)+help(label,text)+'</span>';
 const pending=()=>Object.fromEntries(Object.entries(drafts).map(([kind,rows])=>[kind,Object.fromEntries(rows)]));
-const displayText=v=>String(v??"").replaceAll("\x12\x13","DD").replace(/[\x12\x13]/g,"?");
-const escapeHTML=v=>displayText(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const e=escapeHTML;
 const avatarSymbols={person:"👤",receiver:"▣"};
-function panelMarkup(s){
- const active=new Set(s.connected&&s.power==="on"?(s.panel_indicators||[]):[]);
- const lamp=(id,label=id)=>'<span class="lamp'+(active.has(id)?' lit':'')+(id==="MUTING"&&active.has(id)?' blink':'')+'" aria-label="'+e(label+(active.has(id)?' active':' not confirmed active'))+'">'+e(label)+'</span>';
- return '<div class="display"><div class="speaker-lamps">'+[["HL","AB","HR"],["FL","C","FR"],["SL","SW","SR"],["SBL","","SBR"]].flat().map(id=>id?lamp(id):'<span></span>').join("")+'</div><div class="display-center"><div class="signal-lamps">'+["Z2","Z3","NET","USB","HDMI","DIGITAL"].map(id=>lamp(id)).join("")+'</div><div class="signal-lamps">'+[["DOLBY","Dolby"],["DTS","DTS"],["DSD","DSD"],["PCM","PCM"],["SURR","Surr"],["NEURAL:X","Neural:X"],["THX","THX"]].map(([id,label])=>lamp(id,label)).join("")+'</div><pre>'+e(s.connected&&s.power!=="standby"?(s.display||"—"):"—")+'</pre></div><div class="status-lamps">'+["RDS","TUNED","FM ST","SLEEP","AUTO STBY","MUTING"].map(id=>lamp(id)).join("")+'</div></div>';
-}
 function updateAvatar(){
  const profile=state.profile||{},image=$("#avatar-image"),symbol=$("#avatar-symbol");
  const url=profile.avatar?"/api/avatar?v="+encodeURIComponent(profile.avatar):"";
@@ -161,6 +153,27 @@ function updateDashboard(){
 }
 function render(){if(!state)return;closeHelp();updateHeader();const s=state.status,c=state.settings;
 const root=$("#content");
+if(page==="wireless"){
+ root.innerHTML='<div class="panel wireless-options">'+
+ '<label for="wireless-mode">Display mode</label><select id="wireless-mode">'+
+ '<option value="mirror">Mirror receiver display</option>'+
+ '<option value="listening">Full listening mode</option>'+
+ '<option value="codec">Full audio codec</option></select>'+
+ '<p class="muted" id="wireless-description"></p>'+
+ '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
+ '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
+ const choice=$("#wireless-mode");
+ choice.value=wirelessMode();
+ choice.onchange=()=>{
+  const mode=choice.value;
+  saveWirelessMode(mode);
+  $("#wireless-launch").href="/display?mode="+mode;
+  $("#wireless-description").textContent=mode==="mirror"?
+   "Show the same text and indicators as the dashboard, including temporary messages.":
+   "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume without using the input name. This does not change automatic renaming.";
+ };
+ choice.onchange();
+}
 if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><div id="front-panel">'+panelMarkup(s)+'</div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});$("#front-panel").dataset.markup=panelMarkup(s)}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){

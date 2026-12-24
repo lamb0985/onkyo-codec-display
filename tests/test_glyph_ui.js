@@ -3,7 +3,7 @@ const source=fs.readFileSync("web/app.js","utf8");
 assert(!source.includes("Insert Dolby logo"));
 assert(!source.includes("insertGlyph"));
 const context=vm.createContext({assert,TextEncoder,document:{querySelector(){}}});
-vm.runInContext(source.split("function toast(")[0]+`
+vm.runInContext(fs.readFileSync("web/panel.js","utf8")+"\n"+source.split("function toast(")[0]+`
 assert.equal(displayText(String.fromCharCode(18,19)+" Atmos"),"DD Atmos");
 assert.equal(displayText("[DD] Atmos"),"[DD] Atmos");
 `,context);

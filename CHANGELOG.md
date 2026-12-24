@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.24: add Wireless Display with a responsive dot-matrix readout, shared dashboard indicators, a black standby screen and a two-second power-on splash. Choose a front-panel mirror or the full codec or listening mode with volume per browser. The authenticated display stream is read-only and does not change input naming.
+
 - 0.2.23: add an always-visible Main-zone remote beside stacked Input, Listening Mode and live Volume controls below the receiver display. Add separate power buttons, mute, navigation, menu, input and volume steps, and listening-mode shortcuts. Keep saved custom input names, source filtering and menu protection.
 
 - 0.2.22: restore saved custom input names in the dashboard and selector, including Volume. Keep a requested listening mode selected while awaiting confirmation. Process audio pushes without waiting for an LMD echo and verify renames immediately, including when the receiver omits a display echo.

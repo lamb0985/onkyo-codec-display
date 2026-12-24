@@ -1,0 +1,53 @@
+const fs=require("fs"),vm=require("vm"),assert=require("node:assert/strict");
+const context=vm.createContext({assert,URLSearchParams,window:{devicePixelRatio:2},location:{search:""},localStorage:new Map()});
+context.localStorage.setItem=context.localStorage.set;
+context.localStorage.getItem=context.localStorage.get;
+for(const name of ["panel","vfd","display"])vm.runInContext(fs.readFileSync("web/"+name+".js","utf8"),context);
+vm.runInContext(`
+assert.equal(wirelessMode(),"mirror");
+saveWirelessMode("codec");
+assert.equal(wirelessMode(),"codec");
+location.search="?mode=listening";
+assert.equal(wirelessMode(),"listening");
+location.search="?mode=other";
+assert.equal(wirelessMode(),"codec");
+const status={display:"DVD  -32.0",listening:"Dolby Surround",codec:"DTS-HD Master Audio"};
+assert.equal(wirelessText(status,"mirror"),"DVD  -32.0");
+assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");
+assert.equal(wirelessText(status,"listening"),"Dolby Surround");
+assert.equal(wirelessText({display:"DVD"},"codec"),"—");
+assert.equal(vfdRows("Atmos -32.0","",false).join(" "),"Atmos -32.0");
+assert.equal(vfdRows("DTS-HD Master Audio","-32.0",true).join(" "),"DTS-HD Master Audio -32.0");
+assert.equal(vfdRows("Dolby Digital Plus","-32.0",false).join(" "),"Dolby Digital Plus -32.0");
+for(let i=32;i<127;i++)assert.match(vfdFont[String.fromCharCode(i)],/^[a-f0-9]{10}$/);
+for(const [w,h] of [[168,180],[360,220],[360,120],[1400,210]]){
+ const ctx={scale(){},fillRect(x,y,width,height){
+  assert(x>=0&&y>=0&&x+width<=w+0.01&&y+height<=h+0.01);
+  this.count++;
+ },count:0,fillText(){}};
+ const canvas={clientWidth:w,clientHeight:h,getContext(){return ctx}};
+ for(const label of ["Atmos -32.0","Dolby Digital Plus","DTS-HD High Resolution","DTS Neural:X + THX Cinema","All Channel Stereo"]){
+  const before=ctx.count;
+  drawVfd(canvas,label,"-32.0",w<h);
+  assert(ctx.count>before);
+ }
+}
+let events=[],pending=null;
+const controller=displayController((view,s)=>events.push([view,s.display]),(callback,ms)=>{
+ assert.equal(ms,2000);pending=callback;return 1;
+},()=>{pending=null});
+const send=(power,wakeup,display)=>controller({power,wakeup,display});
+send("on",0,"TV");assert.equal(events.at(-1)[0],"panel");
+send("standby",0);assert.equal(events.at(-1)[0],"black");
+send("on",1,"old");assert.equal(events.at(-1)[0],"splash");
+send("on",1,"new");assert.equal(events.at(-1)[0],"splash");
+pending();assert.equal(events.at(-1)[1],"new");
+send("on",1,"repeat");assert.equal(events.at(-1)[0],"panel");
+send("unknown",1);assert.equal(events.at(-1)[0],"black");
+send("on",1,"reconnect");assert.equal(events.at(-1)[0],"panel");
+send("on",2,"new boot");assert.equal(events.at(-1)[0],"splash");
+send("standby",2);assert.equal(events.at(-1)[0],"black");assert.equal(pending,null);
+send("on",3,"startup");assert.equal(events.at(-1)[0],"splash");
+send("unknown",3);assert.equal(events.at(-1)[0],"black");assert.equal(pending,null);
+`,context);
+console.log("PASS: wireless modes, VFD fit, standby, startup and reconnect");

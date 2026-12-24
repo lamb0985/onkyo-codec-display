@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.23"
+VERSION = "0.2.24"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -637,6 +637,7 @@ class Manager:
         self.transport=None
         self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
         self.last_event_time=0
+        self.display_wakeup=0
         self.original_transition=None; self.last_write_started=0
         self.brief_display=None; self.brief_seen=None
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
@@ -931,6 +932,8 @@ class Manager:
             if value not in ("00","01"): return
             was_off=self.power_off
             self.power_off=value=="00"
+            if was_off and not self.power_off:
+                self.display_wakeup+=1
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
                 self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="")
@@ -1469,6 +1472,29 @@ class Manager:
                 self.note("Receiver communication: "+str(e),"disconnected")
                 retry_at=time.monotonic()+(0 if intentionally_closed else 5)
         if self.transport: self.transport.close(); self.transport=None
+    def display_snapshot(self):
+        """Project the existing receiver state without reading the AVR or sending controls."""
+        with self.store.lock:
+            status=copy.deepcopy(self.status)
+            wakeup=self.display_wakeup
+        power=status.get("power") if status.get("connected") else "unknown"
+        result={"power":power,"wakeup":wakeup}
+        if power!="on": return result
+        fields=status.get("panel_audio") or []
+        def audio_text(value):
+            return "" if normalize(value) in ("","na","none","unknown") else value.strip()
+        raw=audio_text(status.get("audio_format",""))
+        codec=canonical_name(raw,"audio_codecs") or raw
+        # Preserve the transport when the AVR reports Atmos over a specific codec.
+        if codec=="Dolby Atmos" and "/" in raw:
+            carrier=raw.split("/",1)[1].strip()
+            codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
+        mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
+        result.update(connected=True, display=status.get("display",""),
+                      panel_indicators=panel_indicators(status), volume_db=volume_db(status),
+                      codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
+        return result
+
     def snapshot(self):
         with self.loglock: logs=list(self.logbuf)
         with self.store.lock:
@@ -1555,7 +1581,8 @@ def handler(manager):
             return self.respond(303,b"","text/plain",{"Location":path})
         def unauthorized(self):
             return self.respond(401,{"error":"Sign in required"})
-        def stream_state(self):
+        def stream_state(self,display=False):
+            snapshot=manager.display_snapshot if display else manager.snapshot
             if self.command=="HEAD":
                 return self.respond(200,b"","text/event-stream; charset=utf-8")
             if not stream_slots.acquire(blocking=False):
@@ -1574,7 +1601,7 @@ def handler(manager):
                 while True:
                     if not self.signed_in():
                         self.wfile.write(b"event: auth\ndata: {}\n\n");self.wfile.flush();return
-                    current=json.dumps(manager.snapshot(),separators=(",",":"))
+                    current=json.dumps(snapshot(),separators=(",",":"))
                     if current!=previous:
                         self.wfile.write(("event: state\ndata: "+current+"\n\n").encode());self.wfile.flush()
                         previous=current;heartbeat=time.monotonic()
@@ -1590,12 +1617,15 @@ def handler(manager):
             path=urlsplit(self.path).path
             public={"/style.css":("style.css","text/css"),"/login.js":("login.js","application/javascript")}
             if path=="/login":
-                if self.signed_in(): return self.redirect("/")
+                if self.signed_in(): return self.redirect("/display" if urlsplit(self.path).query=="display" else "/")
                 return self.respond(200,(WEB/"login.html").read_bytes(),"text/html; charset=utf-8")
             if path in public:
                 file,mime=public[path]; return self.respond(200,(WEB/file).read_bytes(),mime)
             if not self.signed_in():
+                if path=="/display": return self.redirect("/login?display")
                 return self.redirect("/login") if path=="/" else self.unauthorized()
+            if path=="/api/display": return self.respond(200,manager.display_snapshot())
+            if path=="/api/display/events": return self.stream_state(display=True)
             if path=="/api/state": return self.respond(200,manager.snapshot())
             if path=="/api/events": return self.stream_state()
             if path=="/api/avatar":
@@ -1604,6 +1634,11 @@ def handler(manager):
                 return self.respond(200,base64.b64decode(image),"image/png")
             if path=="/api/export": return self.respond(200,manager.store.snapshot())
             files={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript"),"/banner.png":("banner.png","image/png")}
+            files.update({"/display":("display.html","text/html; charset=utf-8"),
+                          "/panel.js":("panel.js","application/javascript"),
+                          "/display.js":("display.js","application/javascript"),
+                          "/vfd.js":("vfd.js","application/javascript"),
+                          "/display.css":("display.css","text/css")})
             if path in files:
                 file,mime=files[path]; return self.respond(200,(WEB/file).read_bytes(),mime)
             return self.respond(404,{"error":"Not found"})

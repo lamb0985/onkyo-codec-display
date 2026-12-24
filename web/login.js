@@ -11,7 +11,7 @@ form.addEventListener("submit",async event=>{
       const result=await response.json();
       throw Error(result.error||"Sign-in failed");
     }
-    location.replace("/");
+    location.replace(location.search==="?display"?"/display":"/");
   }catch(err){
     error.textContent=err.message;
     error.hidden=false;
