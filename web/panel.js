@@ -70,7 +70,7 @@ function panelMarkup(s){
   const rect="left:"+100*x/579+"%;top:"+100*top/68+"%;width:"+100*w/579+"%;height:"+100*h/68+"%;";
   return '<span class="indicator" style="'+rect+'"><span class="lamp'+(on?' lit':'')+(blink?' blink':'')+
     '" aria-label="'+e((id==="MUTING"?"MUTING":label)+(on?' active':' not confirmed active'))+
-    '" data-indicator="'+id+'">'+rz50Artwork(id,w,h,label)+'<span class="lamp-label">'+e(label)+'</span></span></span>';
+    '" role="img" data-indicator="'+id+'">'+rz50Artwork(id,w,h,label)+'</span></span>';
  };
  const speakers=rz50Speakers.map(slot=>{
   if(slot[0]!=="AB")return lamp(slot);
