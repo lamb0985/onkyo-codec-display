@@ -70,14 +70,56 @@ function listeningModeOptions(s){
  return '<option value="" disabled'+(!modes.includes(current)?' selected':'')+'>'+e(placeholder)+'</option>'+
   modes.map(mode=>'<option value="'+e(mode)+'"'+(mode===current?' selected':'')+'>'+e(mode)+'</option>').join("");
 }
+const remoteKeys=[
+ ["mute","Mute","Mute","mute"],["quick","Q. Menu","Quick Menu"],["up","↑","Up","arrow"],["info","Info","Info"],
+ ["left","←","Left","arrow"],["enter","Enter","Enter","enter"],["right","→","Right","arrow"],
+ ["setup","Setup","Setup"],["down","↓","Down","arrow"],["return","Return","Return"],
+ ["input-down","−","Previous input","step"],[null,"(SEL.)"],["input-up","+","Next input","step"],
+ ["volume-down","−","Volume down","step"],[null,"(VOL.)"],["volume-up","+","Volume up","step"],
+ ["movie","Movie/TV","Movie/TV"],["music","Music","Music"],["game","Game","Game"]
+];
+function remoteMarkup(s,disabled,known){
+ const blocked=disabled||(known!=="on"?" disabled":"");
+ const keys=remoteKeys.map(([key,label,title,style])=>key?
+  '<button type="button" data-remote="'+key+'" class="'+(style||"")+'" aria-label="'+title+'"'+
+  (key==="mute"?' aria-pressed="'+(s.muted===true)+'"':"")+blocked+'>'+label+'</button>':
+  '<span class="key-label">'+label+'</span>').join("");
+ return '<div class="remote"><div class="remote-keys" role="group" aria-label="Main zone remote">'+
+  '<button id="power-on" class="primary"'+(disabled||(known==="on"?" disabled":""))+'>Power On</button>'+
+  '<button id="power-off" class="danger"'+(disabled||(known==="standby"?" disabled":""))+'>Power Off</button>'+
+  keys+'</div><div class="remote-zones" role="radiogroup" aria-label="Zone">'+
+  '<label><input type="radio" name="zone" checked>Main</label>'+
+  '<label title="Main zone only"><input type="radio" name="zone" disabled>Zone 2</label>'+
+  '<label title="Main zone only"><input type="radio" name="zone" disabled>Zone 3</label></div></div>';
+}
+function volumeMarkup(s){
+ const value=s.volume_db;
+ const numeric=value!=null&&value!=="Min"&&Number.isFinite(Number(value));
+ const width=numeric?Math.max(0,Math.min(100,Number(value)+82)):0;
+ return '<div class="volume"><span>'+e(numeric?String(value).replace("-","−"):value||"—")+'</span>'+
+  (numeric?' <span class="unit">dB</span>':'')+'</div>'+
+  '<div class="meter" aria-hidden="true"><i style="width:'+width+'%"></i></div>';
+}
 function receiverControls(s,c){
  const disabled=(!c.host||s.control_pending||pendingMode(s))?" disabled":"";
  const known=s.connected?s.power:"unknown";
  const inputs=Object.entries(s.control_inputs||{});
- return '<div class="panel" id="receiver-control-panel"><h2>Receiver controls</h2>'+
- '<div class="row receiver-controls"><button id="power-on" class="primary"'+disabled+(known==="on"?" disabled":"")+'>Power On</button>'+help('Power On','Turns on the receiver over the network. Network Standby must be enabled.')+'<button id="power-off" class="danger"'+disabled+(known==="standby"?" disabled":"")+'>Power Off</button>'+help('Power Off','Places the receiver in standby without changing the automation pause setting.')+'<span class="muted" id="receiver-power-status">'+e(s.control_pending||pendingMode(s)?"Command pending":known==="on"?"On":known==="standby"?"Standby":"Power unknown")+'</span></div>'+
- '<div class="grid receiver-selectors"><div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works even when automation is paused.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div>'+
- '<div class="field"><div class="help-label"><label for="receiver-mode">Listening Mode</label>'+help("Listening Mode","Options are filtered by input codec and channel count for the TX-RZ50. Speaker layout and receiver settings may further restrict them. The receiver confirms the actual mode.")+'</div><select id="receiver-mode" data-source="'+e(JSON.stringify(s.mode_source||null))+'"'+disabled+(known!=="on"||!s.mode_source||!s.listening_modes?.length?" disabled":"")+'>'+listeningModeOptions(s)+'</select></div></div><p id="control-result" class="muted" role="status">'+e(modeResult(s))+'</p></div>';
+ return '<div class="receiver-controls" id="receiver-control-panel">'+
+ '<div class="receiver-selectors"><div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works even when automation is paused.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div>'+
+ '<div class="field"><div class="help-label"><label for="receiver-mode">Listening Mode</label>'+help("Listening Mode","Options are filtered by input codec and channel count for the TX-RZ50. Speaker layout and receiver settings may further restrict them. The receiver confirms the actual mode.")+'</div><select id="receiver-mode" data-source="'+e(JSON.stringify(s.mode_source||null))+'"'+disabled+(known!=="on"||!s.mode_source||!s.listening_modes?.length?" disabled":"")+'>'+listeningModeOptions(s)+'</select></div>'+
+ '<div class="field"><span class="volume-label">Volume</span><div id="receiver-volume">'+volumeMarkup(s)+'</div></div>'+
+ '<p id="control-result" class="muted" role="status">'+e(modeResult(s))+'</p></div>'+
+ remoteMarkup(s,disabled,known)+'</div>';
+}
+let sendingRemote=false;
+async function pressRemote(value){
+ if(sendingRemote)return;
+ sendingRemote=true;
+ try{
+  const r=await apiFetch("/api/receiver-control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"remote",value})});
+  if(!r.ok)throw Error((await r.json()).error||r.status);
+ }catch(err){toast(err.message)}
+ finally{sendingRemote=false}
 }
 function bindDisplayTiming(form){
  const input=form.elements.show_original_before_switch,type=form.elements.show_display_type_briefly;
@@ -108,12 +150,18 @@ function updateDashboard(){
   // Backend validation rejects the old source if it changed in the meantime.
   el.disabled=next.disabled;
  }
- $("#receiver-power-status").textContent=template.content.querySelector("#receiver-power-status").textContent;
+ const volume=$("#receiver-volume"),markup=volumeMarkup(s);
+ if(volume.dataset.markup!==markup){volume.innerHTML=markup;volume.dataset.markup=markup}
+ for(const key of document.querySelectorAll("[data-remote]")){
+  const next=template.content.querySelector('[data-remote="'+key.dataset.remote+'"]');
+  key.disabled=next.disabled;
+  if(key.dataset.remote==="mute")key.setAttribute("aria-pressed",next.getAttribute("aria-pressed"));
+ }
  $("#control-result").textContent=modeResult(s);
 }
 function render(){if(!state)return;closeHelp();updateHeader();const s=state.status,c=state.settings;
 const root=$("#content");
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><div id="front-panel">'+panelMarkup(s)+'</div><div class="muted" id="receiver-message">'+e(s.message)+'</div></div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>'+receiverControls(s,c);$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});$("#front-panel").dataset.markup=panelMarkup(s)}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><div id="front-panel">'+panelMarkup(s)+'</div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});$("#front-panel").dataset.markup=panelMarkup(s)}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";

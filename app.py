@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.22"
+VERSION = "0.2.23"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -22,6 +22,32 @@ WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
 CONTROL_INPUTS = {**{id: factory for id, (_, factory) in SELECTORS.items()}, "26":"TUNER", "2B":"NET", "2E":"BLUETOOTH"}
+REMOTE_KEYS = {
+    "mute":"AMTTG", "quick":"OSDQUICK", "info":"DIFTG", "setup":"OSDMENU",
+    "up":"OSDUP", "down":"OSDDOWN", "left":"OSDLEFT", "right":"OSDRIGHT",
+    "enter":"OSDENTER", "return":"OSDEXIT",
+    "input-down":"SLIDOWN", "input-up":"SLIUP",
+    "volume-down":"MVLDOWN", "volume-up":"MVLUP",
+    "movie":"LMDMOVIE", "music":"LMDMUSIC", "game":"LMDGAME",
+}
+
+def volume_db(status):
+    """Prefer a live RZ50 MVL report, falling back to the panel before the first push."""
+    if not status.get("connected") or status.get("power")!="on": return None
+    raw=status.get("volume","")
+    if status.get("model","").upper()=="TX-RZ50" and re.fullmatch(r"[0-9A-Fa-f]{2}",raw):
+        ticks=int(raw,16)
+        if ticks==0: return "Min"
+        if ticks<=200: return f"{ticks/2-82:.1f}"
+    # An unsigned absolute display and a signed relative display are different.
+    match=re.search(r"(?<![\d.])([+-]?\d{1,3}\.\d)$",status.get("display",""))
+    if match and match.start()>0:
+        level=match.group(1)
+        if level.startswith(("+","-")) and -82<=float(level)<=18: return level
+        if not level.startswith(("+","-")) and 0<=float(level)<=100:
+            return f"{float(level)-82:.1f}"
+    return None
+
 def normalize(s):
     return re.sub(r"[^a-z0-9]+", "", s.lower().replace("+", "plus"))
 GROUPS = {
@@ -662,6 +688,11 @@ class Manager:
             command="PWR01" if value=="on" else "PWR00"
         elif action=="input" and isinstance(value,str) and value in self.control_inputs:
             command="SLI"+value
+        elif action=="remote" and isinstance(value,str) and value in REMOTE_KEYS:
+            if set(data)!={"action","value"}: raise ValueError("Main-zone remote keys only")
+            if not self.status.get("connected") or self.status.get("power")!="on":
+                raise ValueError("Receiver must be connected and powered on")
+            command=REMOTE_KEYS[value]
         elif action=="listening-mode" and isinstance(value,str):
             fields=self.status.get("panel_audio") or []
             source=mode_source(self.status.get("active"),fields)
@@ -674,6 +705,12 @@ class Manager:
         else: raise ValueError("Invalid receiver control")
         self.control_request={"command":command,"expires":time.monotonic()+15,
                               "address":(self.store.settings["host"],self.store.settings["port"])}
+        if action=="remote":
+            # A key is momentary. Never replay a stale volume step or toggle.
+            self.control_request.update(remote=True,expires=time.monotonic()+1)
+            self.status["control_result"]=""
+            self.log("Remote key queued: "+command)
+            return
         if action=="listening-mode":
             self.control_request.update(mode=value,source=source,sent=False)
             self.status["control_result"]=""
@@ -692,6 +729,8 @@ class Manager:
             command=request["command"]
         if "mode" in request:
             return self.process_mode_control(r,settings,request)
+        if request.get("remote"):
+            return self.process_remote_key(r,request)
         try:
             # Explicit user controls are not automatic rename operations.
             # Use the existing connection and never retry an unconfirmed write.
@@ -716,6 +755,33 @@ class Manager:
             with self.store.lock:
                 if self.control_request is request:self.control_request=None
             self.state_changed()
+            return True
+
+    def process_remote_key(self,r,request):
+        command=request["command"]
+        with self.store.lock:
+            if self.control_request is not request: return True
+            if self.power_off or not self.status.get("connected") or self.status.get("power")!="on":
+                self.control_request=None
+                self.log("Remote key cancelled: receiver not on")
+                return True
+            try:
+                # Menu keys may not echo, and a step returns a value, not the
+                # command. Let the normal push path handle SLI/MVL/AMT/IFA/FLD.
+                r.transmit(command)
+            except ReceiverEventPending:
+                raise  # Nothing was sent; drain the pending event first.
+            except Exception:
+                self.control_request=None
+                self.log("Remote key delivery unconfirmed: "+command)
+                raise
+            self.control_request=None
+            if command.startswith("LMD"):
+                # The receiver chooses the next compatible mode, not OCD.
+                self.start_mode_overlay(time.monotonic(),compatible_modes(self.status.get("panel_audio") or []))
+                r.values.pop("IFA",None)
+                if not self.menu_busy: self.schedule_event(time.monotonic())
+            self.log("Remote key sent: "+command)
             return True
 
     def clear_mode_overlay(self):
@@ -867,7 +933,7 @@ class Manager:
             self.power_off=value=="00"
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
-                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None)
+                self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="")
                 self.menu_busy=False
                 self.clear_mode_overlay()
                 self.original_transition=None
@@ -1330,7 +1396,7 @@ class Manager:
                     with self.store.lock:
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
-                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None)
+                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",display="")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.clear_mode_overlay()
                     if self.brief_display is None: self.brief_seen=None
@@ -1408,6 +1474,7 @@ class Manager:
         with self.store.lock:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
             status=copy.deepcopy(self.status)
+            status["volume_db"]=volume_db(status)
             status["panel_indicators"]=panel_indicators(status)
             audio=status.pop("panel_audio",[]) or []
             source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None

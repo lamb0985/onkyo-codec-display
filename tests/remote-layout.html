@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>OCD remote layout check</title>
+<style>iframe{display:block;border:0;height:1200px}</style>
+<div id="result">Waiting</div>
+<script>
+const result=document.querySelector("#result");
+const sizes=[320,390,768,1280];
+function check(ok,reason){if(!ok)throw Error(reason)}
+const frame=document.createElement("iframe");
+frame.srcdoc='<!doctype html><html><head><base href="../web/"><link rel="stylesheet" href="style.css"></head><body></body></html>';
+frame.onload=async()=>{
+ try{
+  const w=frame.contentWindow,d=w.document;
+  // The fixture is local. Supply the real CSS and a mock API, never a live AVR.
+  const markup=await (await fetch("../web/index.html")).text();
+  const page=new DOMParser().parseFromString(markup,"text/html");
+  page.querySelector("script").remove();
+  d.body.innerHTML=page.body.innerHTML;
+  const commands=[];
+  const sample={status:{model:"TX-RZ50",connected:true,power:"on",active:"10",control_inputs:{"10":"Volume"},
+   display:"Surround -32.0",volume_db:"-32.0",listening_modes:["Stereo","Dolby Surround"],
+   current_listening_mode:"Dolby Surround",mode_source:["10","hdmi 1","pcm","48 khz","2.0 ch"]},
+   settings:{host:"test"},auth:{AUTH_USER:"test",REQUIRE_AUTH:true},inputs:{},logs:[]};
+  w.EventSource=undefined;
+  w.fetch=async(path,options)=>{
+   if(path==="/api/receiver-control")commands.push(JSON.parse(options.body));
+   return {ok:true,json:async()=>sample};
+  };
+  const script=d.createElement("script");
+  script.src="app.js";
+  await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;d.body.append(script)});
+  const box=selector=>d.querySelector(selector).getBoundingClientRect();
+  const selector=d.querySelector("#receiver-input");
+  check(selector.selectedOptions[0].textContent==="Volume","Lost original input name");
+  for(const width of sizes){
+   frame.style.width=width+"px";
+   const display=box("#front-panel"),input=box("#receiver-input"),mode=box("#receiver-mode"),volume=box("#receiver-volume"),keys=box(".remote-keys");
+   check(display.bottom<=keys.top && input.bottom<mode.top && mode.bottom<volume.top,"Stack at "+width);
+   check(input.right<=keys.left && keys.right<=display.right,"Remote placement at "+width);
+   check(d.querySelector(".remote").scrollWidth<=d.querySelector(".remote").clientWidth,"Remote overflow at "+width);
+   const cells=[...d.querySelectorAll(".remote-keys>*")];
+   check(cells.length===21,"Incorrect key count");
+   cells.forEach((cell,i)=>{
+    check(cell.offsetTop===cells[i-i%3].offsetTop && cell.offsetLeft===cells[i%3].offsetLeft,"Key grid at "+width);
+    check(cell.scrollWidth<=cell.clientWidth+1,"Key overflow at "+width+": "+cell.textContent);
+   });
+  }
+  d.querySelector('[data-remote="volume-up"]').click();
+  check(commands.length===1&&commands[0].action==="remote"&&commands[0].value==="volume-up","Remote dispatch");
+  sample.status.volume_db="-31.5";sample.status.muted=true;
+  w.applyState(sample);
+  check(d.querySelector("#receiver-volume").textContent.includes("31.5"),"Volume update");
+  check(d.querySelector(".mute").getAttribute("aria-pressed")==="true","Mute update");
+  result.textContent="PASS: remote layout and actions";
+ }catch(error){result.textContent="FAIL: "+error.message}
+};
+document.body.append(frame);
+</script>

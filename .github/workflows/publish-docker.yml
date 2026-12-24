@@ -56,6 +56,17 @@ jobs:
       - run: node --check web/app.js
       - run: node --check web/login.js
       - run: node tests/test_glyph_ui.js
+      - name: Check dashboard remote layout and actions in Chrome
+        run: |
+          set -euo pipefail
+          python -m http.server 8917 --bind 127.0.0.1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          url=http://127.0.0.1:8917/tests/remote-layout.html
+          curl --retry 5 --retry-connrefused -fsS "$url" >/dev/null
+          google-chrome --headless --disable-dev-shm-usage --virtual-time-budget=5000 --dump-dom "$url" > "$RUNNER_TEMP/remote.html"
+          grep -F '<div id="result">' "$RUNNER_TEMP/remote.html"
+          grep -Fq '<div id="result">PASS: remote layout and actions</div>' "$RUNNER_TEMP/remote.html"
       - name: Validate PowerShell installer syntax
         shell: pwsh
         run: |

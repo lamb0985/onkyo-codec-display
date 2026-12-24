@@ -3,8 +3,7 @@
 
 .glyph-count.clipped {color:#ffb86c}
 
-.receiver-controls {flex-wrap:wrap;margin-bottom:12px}
-.receiver-controls button:disabled,#receiver-input:disabled {opacity:.5;cursor:not-allowed}
+
 
 
 .feature-help {display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;flex:none;width:23px;height:23px;margin:0 3px;padding:0;border:1px solid var(--muted);border-radius:50%;background:transparent;color:var(--muted);font-size:13px;font-weight:700;line-height:1}
@@ -55,7 +54,60 @@
 .display pre{font-size:clamp(15px,2.5vw,32px);overflow-wrap:anywhere;white-space:pre-wrap}
 @media(max-width:650px){.top .controls{justify-content:flex-start}.display{gap:6px;padding:8px}.lamp{font-size:8px}.signal-lamps{gap:4px}}
 
-.receiver-selectors{align-items:start}
+.receiver-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.14fr);gap:clamp(12px,4vw,32px);align-items:start;margin-top:20px;container-type:inline-size}
+.receiver-selectors{display:grid;gap:19px;min-width:0}
+.receiver-selectors .field{min-width:0;margin:0}
+.receiver-selectors select{min-height:42px;text-overflow:ellipsis}
+.receiver-controls button:disabled,.receiver-controls select:disabled{opacity:.5;cursor:not-allowed}
+.volume-label{color:var(--muted);font-size:13px}
+.volume{font-size:clamp(20px,4cqw,29px);font-weight:550;letter-spacing:-.04em;font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:6px}
+.volume .unit{font-size:14px;color:var(--muted);font-weight:400}
+.meter{height:5px;background:#1b1c27;border-radius:6px;overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:var(--purple);border-radius:6px}
+.remote-keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.remote-keys button,.remote-keys .key-label{display:grid;place-items:center;min-height:42px;padding:3px 2px;min-width:0;font-size:clamp(10px,2.04cqw,13px);font-weight:550;line-height:1.1;text-align:center;touch-action:manipulation}
+.remote-keys .arrow,.remote-keys .step{font-size:21px;font-weight:400}
+.remote-keys .arrow{color:#e5dcfb}
+.remote-keys .enter{background:#493c62;color:#e7d6ff;border-color:#6c558e}
+.remote-keys #power-on{color:var(--green);background:#263c36;border-color:#365546}
+.remote-keys #power-off{background:#42303c;border-color:#63414c}
+.remote-keys button:hover:not(:disabled){border-color:var(--purple);background:#414158}
+.remote-keys button:active:not(:disabled){background:#514265;transform:translateY(1px)}
+.remote-keys .mute[aria-pressed="true"]{color:var(--bg);background:#ffb86c}
+.remote-keys .key-label{color:var(--muted);font-weight:500}
+.remote-zones{display:flex;align-items:center;justify-content:center;gap:clamp(6px,2cqw,18px);margin-top:13px;white-space:nowrap}
+.remote-zones label{display:flex;align-items:center;gap:4px;font-size:12px}
+.remote-zones input{margin:0;accent-color:var(--purple);width:13px;height:13px}
+.remote-zones label:not(:first-child){opacity:.55}
+.receiver-controls :focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+@container(max-width:510px){
+ .receiver-selectors{gap:15px}
+ .receiver-selectors select{font-size:12px;padding:6px 5px;min-height:39px}
+ .remote-keys{gap:3px}
+ .remote-keys button,.remote-keys .key-label{font-size:clamp(9px,2.65cqw,12px);min-height:39px}
+ .remote-keys .arrow,.remote-keys .step{font-size:19px}
+ .remote-zones label{font-size:10px;gap:3px}
+ .remote-zones{gap:6px}
+ .receiver-selectors .field label{font-size:12px}
+}
+@container(max-width:370px){
+ .remote-keys button,.remote-keys .key-label{font-size:9px;padding:1px}
+ .remote-keys .arrow,.remote-keys .step{font-size:18px}
+ .remote-zones{gap:4px}
+ .remote-zones label{font-size:9px}
+ .remote-zones input{width:11px;height:11px}
+ .receiver-selectors select{font-size:11px}
+ .receiver-selectors .help-label{gap:0}
+ .receiver-selectors .feature-help{width:17px;height:17px;font-size:11px}
+}
+@media(max-width:650px){
+ #front-panel .display{padding:9px 5px;gap:4px}
+ #front-panel .display pre{font-size:clamp(12px,4.2vw,20px);white-space:pre}
+ #front-panel .lamp{font-size:clamp(7px,2vw,9px)}
+ #front-panel .speaker-lamps{gap:3px}
+ .panel:has(#front-panel){padding:10px}
+ .receiver-controls{grid-template-columns:minmax(0,.83fr) minmax(0,1.24fr);gap:8px;margin-top:15px}
+}
 .receiver-selectors select{width:100%}
 #control-result:empty{display:none}
 #control-result{margin:0}

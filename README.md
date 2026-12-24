@@ -4,13 +4,14 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.22.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.23.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
 - Live codec or listening-mode display with customizable nine-byte names.
 - Receiver-pushed updates, menu protection, and pause/resume.
-- Dashboard with receiver status, front-panel readback and status-derived indicators, power controls, input selection and source-filtered listening mode selection with live WebUI updates.
+- Dashboard with live front-panel readback and a Main-zone remote beside the input selector, source-filtered listening mode selector and volume readout.
+- Remote keys for power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game. The receiver cycles through its own available modes. Zone 2 and Zone 3 are not enabled. Remote commands have been tested with a simulated receiver; hardware support can vary.
 - Per-input enable/disable, original-name backups, manual tests and restoration.
 - 40 listening-mode and 18 audio-codec mappings, with factory labels and bulk editing.
 - Optional timed display modes, configuration import/export, live logs and WebUI authentication.

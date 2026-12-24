@@ -75,6 +75,20 @@ vm.runInContext(controlFn+
 assert(source.includes('post("receiver-control",{action:"power",value:"on"})'));
 assert(source.includes('post("receiver-control",{action:"input",value})'));
 console.log("PASS: dashboard power and input controls");
+vm.runInContext(`
+const remoteState={connected:true,power:"on",active:"10",control_inputs:{"10":"Volume"},volume_db:"-32.0",muted:true};
+const remoteHTML=receiverControls(remoteState,{host:"receiver"});
+const labels=Array.from(remoteHTML.matchAll(/<(?:button|span) [^>]*>([^<]+)<\\/(?:button|span)>/g),m=>m[1]);
+assert.deepEqual(labels.slice(-21),["Power On","Power Off","Mute","Q. Menu","↑","Info","←","Enter","→","Setup","↓","Return","−","(SEL.)","+","−","(VOL.)","+","Movie/TV","Music","Game"]);
+assert(remoteHTML.indexOf('id="receiver-mode"')<remoteHTML.indexOf('id="receiver-volume"'));
+assert(remoteHTML.indexOf('id="receiver-volume"')<remoteHTML.indexOf('class="remote-keys"'));
+assert(remoteHTML.includes('−32.0'));
+assert(remoteHTML.includes('aria-pressed="true"'));
+assert.equal(remoteHTML.match(/name="zone" disabled/g).length,2);
+assert.equal(receiverControls({...remoteState,connected:false},{host:"receiver"}).match(/data-remote="[^"]+"[^>]* disabled/g).length,17);
+assert.equal(receiverControls({...remoteState,power:"standby"},{host:"receiver"}).match(/data-remote="[^"]+"[^>]* disabled/g).length,17);
+`,context);
+console.log("PASS: remote key order, Main zone, readback and offline controls");
 
 assert(!source.includes("section-help"));
 assert(source.includes('help("Display Type"'));
