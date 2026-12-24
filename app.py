@@ -359,12 +359,14 @@ def mirror_message(status,item,width):
     """Give live FLD messages priority, even while renaming is paused or disabled."""
     text=status.get("display","").strip()
     if not text: return False
-    name=next((item.get(key) for key in ("current_name","last_applied_name","original_name","factory_name") if item.get(key)),None)
+    # A factory default is not a readback: a custom input may already be in use.
+    name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name")
     if name and normal_display(re.sub(r"\s*dB$","",text,flags=re.I),name,width): return False
     # Before the first name readback, recognize only explicit receiver messages.
     return bool(name or re.match(r"^(?:volume|vol\b|mute|muting|setup|menu|dialognorm|info|tuning|zone\s*[23])",text,re.I)
                 or re.fullmatch(r"[+-]?\d{1,3}\.\d(?:\s*dB)?",text,re.I)
-                or mode_overlay_matches(text,MODE_COMMANDS))
+                or mode_overlay_matches(text,MODE_COMMANDS)
+                or bool(status.get("listening_mode") and mode_overlay_matches(text,[status["listening_mode"]])))
 
 def panel_indicators(status):
     """Derive a status preview only from observed main-zone data."""

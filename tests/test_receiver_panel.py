@@ -30,6 +30,8 @@ class ReceiverPanelTests(unittest.TestCase):
             self.assertFalse(mirror_message({"display": text}, item, 14), text)
         self.assertFalse(mirror_message({"display": "123456789-32.0"}, {"current_name":"123456789"}, 14))
         self.assertTrue(mirror_message({"display": "Volume -32.0"}, {}, 14))
+        self.assertFalse(mirror_message({"display": "Custom -32.0"}, {"factory_name":"DVD"}, 14))
+        self.assertTrue(mirror_message({"display": "IMAX DTS:X","listening_mode":"IMAX DTS:X"}, {}, 14))
 
     def test_factory_labels(self):
         modes, codecs = FACTORY_NAMES["listening_modes"], FACTORY_NAMES["audio_codecs"]

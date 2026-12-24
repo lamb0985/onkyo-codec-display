@@ -21,7 +21,8 @@ class TestOCD(unittest.TestCase):
         self.assertNotIn("Pure Audio",DEFAULT_MODES)
         self.assertEqual(FACTORY_NAMES["listening_modes"]["Dolby Surround"],"DSur")
         self.assertEqual(FACTORY_NAMES["listening_modes"]["All Channel Stereo"],"AllCh Stereo")
-        self.assertEqual(FACTORY_NAMES["listening_modes"]["DTS-HD Master Audio"],"DTS-HD MSTR")
+        self.assertEqual(FACTORY_NAMES["listening_modes"]["DTS-HD Master Audio"],"DTS-HD Master")
+        self.assertEqual(FACTORY_NAMES["audio_codecs"]["DTS-HD Master Audio"],"DTS-HD MSTR")
         self.assertEqual(valid_label("Stereo    "),"Stereo")
     def test_upgrade_preserves_customizations(self):
         import copy,json
