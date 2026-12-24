@@ -54,7 +54,11 @@ class WirelessSyncTests(unittest.TestCase):
                 for invalid in ({"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
                     post(invalid,phone,expected=400)
                 self.assertEqual(manager.snapshot()["wireless"],latest)
-                self.assertEqual(Manager(Store(Path(directory))).display_snapshot()["wireless"],latest)
+                restarted=Manager(Store(Path(directory)))
+                self.assertEqual(restarted.snapshot()["wireless"],latest)
+                self.assertNotIn("wireless",restarted.display_snapshot())
+                restarted.status.update(connected=True,power="on")
+                self.assertEqual(restarted.display_snapshot()["wireless"],latest)
                 self.assertIsNone(manager.control_request)
                 self.assertTrue(manager.actions.empty())
                 post({},screen,path="/api/logout")

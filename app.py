@@ -1527,8 +1527,9 @@ class Manager:
             item=self.store.inputs.get(status.get("active"),{})
             mirror=mirror_message(status,item,self.store.settings["display_width"])
         power=status.get("power") if status.get("connected") else "unknown"
-        result={"power":power,"wakeup":wakeup,"wireless":wireless}
+        result={"power":power,"wakeup":wakeup}
         if power!="on": return result
+        result["wireless"]=wireless
         fields=status.get("panel_audio") or []
         def audio_text(value):
             return "" if normalize(value) in ("","na","none","unknown") else value.strip()
