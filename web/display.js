@@ -42,10 +42,7 @@ function splashWaves(canvas){
 }
 
 function startDisplay(){
- const mode=wirelessMode();
- const appearance=wirelessAppearance();
- saveWirelessMode(mode);
- saveWirelessAppearance(appearance);
+ let appearance=wirelessDefaults;
  const panel=document.getElementById("wireless-panel");
  const splash=document.getElementById("wireless-splash");
  let label="",level="",unit="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
@@ -65,10 +62,14 @@ function startDisplay(){
   panel.hidden=view!=="panel";splash.hidden=view!=="splash";
   if(view==="splash"){draw();return}
   if(view!=="panel")return;
+  const next=status.wireless||wirelessDefaults;
+  const changed=appearance.font!==next.font||appearance.wrap!==next.wrap;
+  appearance=next;
+  const mode=appearance.mode;
   const nextLabel=wirelessText(status,mode);
   const nextLevel=mode==="mirror"||status.mirror_message||!status[mode]?"":String(status.volume_db??"");
   const markup=panelMarkup({...status,display:nextLabel+(nextLevel?" "+nextLevel:"")});
-  if(!wasHidden&&markup===lastMarkup)return;
+  if(!wasHidden&&!changed&&markup===lastMarkup)return;
   label=nextLabel;level=nextLevel;
   if(markup!==lastMarkup){
    panel.innerHTML=markup;

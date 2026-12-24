@@ -16,7 +16,12 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   const w=frame.contentWindow,d=w.document;
   const sample={connected:true,power:"on",wakeup:0,display:"DVD -32.0",volume_db:"-32.0",
     listening:"Dolby Surround",codec:"DTS-HD Master Audio",panel_indicators:["HDMI","DTS","FL","FR"]};
-  w.EventSource=undefined;
+  let events;
+  w.EventSource=class extends w.EventTarget{
+   constructor(path){super();check(path==="/api/display/events","Wrong stream");events=this}
+   close(){}
+  };
+  sample.wireless={mode:"listening",font:"matrix",wrap:true,revision:1};
   w.fetch=async path=>{
    check(path==="/api/display","Unexpected request: "+path);
    return {ok:true,json:async()=>sample};
@@ -26,6 +31,12 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    const script=d.createElement("script");script.src=name+".js";
    await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;d.body.append(script)});
   }
+  const push=change=>{
+   sample.wireless={...sample.wireless,...change,revision:sample.wireless.revision+1};
+   events.dispatchEvent(new w.MessageEvent("state",{data:JSON.stringify(sample)}));
+  };
+  check(d.querySelector("pre").textContent==="Dolby Surround -32.0","Old browser setting overrode server");
+  push({mode:"codec"});
   const box=selector=>d.querySelector(selector).getBoundingClientRect();
   const canvas=d.querySelector(".vfd");
   for(const id of ["wireless-panel","wireless-splash"]){
@@ -70,6 +81,17 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    }
    for(const line of d.querySelectorAll(".signal-lamps"))check(line.scrollWidth<=line.clientWidth+1,"Indicator overflow "+width);
   }
+  frame.width=390;frame.height=844;d.body.offsetWidth;w.dispatchEvent(new w.Event("resize"));
+  check(d.querySelector(".rz50").classList.contains("multiline"),"Missing wrapped readout");
+  push({font:"sans",wrap:false});
+  check(!d.querySelector(".rz50").classList.contains("multiline"),"Wrap did not update live");
+  const before=canvas.toDataURL();
+  push({font:"mono"});
+  check(canvas.toDataURL()!==before,"Font-only change did not redraw");
+  sample.mirror_message=true;sample.display="Setup";push({mode:"listening"});
+  check(d.querySelector("pre").textContent==="Setup","Temporary message overridden");
+  sample.mirror_message=false;push({});
+  check(d.querySelector("pre").textContent==="Dolby Surround -32.0","Latest mode not restored");
   const net=d.createElement("div");
   net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET"]});
   check(!net.querySelector(".net-cursors"),"Unreported cursors");

@@ -89,38 +89,9 @@ function panelMarkup(s){
   '<div class="speaker-lamps">'+speakers+'</div>'+(net?'<div class="net-cursors">'+rz50Cursors.map(lamp).join("")+'</div>':'')+
   '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'">'+e(text)+'</pre></div></div>';
 }
-// Each browser chooses its own output without changing the receiver or the mappings.
-const wirelessModes=["mirror","listening","codec"];
-function wirelessMode(){
- const query=new URLSearchParams(location.search).get("mode");
- if(wirelessModes.includes(query))return query;
- try{
-  const saved=localStorage.getItem("ocd-wireless-mode");
-  if(wirelessModes.includes(saved))return saved;
- }catch{}
- return "mirror";
-}
-function saveWirelessMode(mode){
- if(!wirelessModes.includes(mode))return;
- try{localStorage.setItem("ocd-wireless-mode",mode)}catch{}
-}
+// The server owns wireless settings; opening a display never writes preferences.
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-function wirelessAppearance(){
- const query=new URLSearchParams(location.search);
- const read=key=>{
-  if(query.has(key))return query.get(key);
-  try{return localStorage.getItem("ocd-wireless-"+key)}catch{return null}
- };
- const font=read("font");
- return {font:Object.prototype.hasOwnProperty.call(wirelessFonts,font)?font:"matrix",wrap:read("wrap")!=="0"};
-}
-function saveWirelessAppearance({font,wrap}){
- if(!Object.prototype.hasOwnProperty.call(wirelessFonts,font))return;
- try{
-  localStorage.setItem("ocd-wireless-font",font);
-  localStorage.setItem("ocd-wireless-wrap",wrap?"1":"0");
- }catch{}
-}
+const wirelessDefaults={mode:"mirror",font:"matrix",wrap:true,revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror"||status.mirror_message||!status[mode])return displayText(status.display||"—");
  return displayText(status[mode]);

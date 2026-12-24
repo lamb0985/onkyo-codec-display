@@ -131,6 +131,38 @@ function dashboardFont(){
 function fontOptions(){
  return Object.entries(wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join("");
 }
+function updateWireless(){
+ if(wirelessPending||!$("#wireless-mode"))return;
+ const {mode,font,wrap}=state.wireless||wirelessDefaults;
+ const choice=$("#wireless-mode"),type=$("#wireless-font"),wordWrap=$("#wireless-wrap");
+ if(choice.value!==mode)choice.value=mode;
+ if(type.value!==font)type.value=font;
+ if(wordWrap.checked!==wrap)wordWrap.checked=wrap;
+ const description=mode==="mirror"?
+  "Show the same text and indicators as the dashboard, including temporary messages.":
+  "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume. Temporary receiver messages take priority.";
+ if($("#wireless-description").textContent!==description)$("#wireless-description").textContent=description;
+}
+function saveWireless(change){
+ ++wirelessPending;
+ $("#wireless-status").textContent="Saving…";
+ wirelessQueue=wirelessQueue.then(async()=>{
+  try{
+   const r=await apiFetch("/api/wireless",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(change)});
+   const result=await r.json();
+   if(!r.ok||!result.wireless)throw Error(result.error||"Not saved");
+   if(result.wireless.revision>=(state.wireless?.revision??0))state.wireless=result.wireless;
+  }catch(err){
+   toast("Wireless update failed: "+err.message);
+   await refresh();
+  }finally{
+   if(!--wirelessPending&&page==="wireless"){
+    $("#wireless-status").textContent="";
+    updateWireless();
+   }
+  }
+ });
+}
 function drawDashboardReadout(){
  const canvas=$("#front-panel .vfd");
  if(!canvas)return;
@@ -189,23 +221,14 @@ if(page==="wireless"){
  '<label for="wireless-font">Font</label><select id="wireless-font">'+
  fontOptions()+'</select>'+
  '<label class="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
+ '<p class="muted">Changes apply to every wireless display connected to this OCD server.</p>'+
+ '<span role="status" id="wireless-status"></span>'+
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
- const choice=$("#wireless-mode");
- const font=$("#wireless-font"),wrap=$("#wireless-wrap"),appearance=wirelessAppearance();
- choice.value=wirelessMode();
- font.value=appearance.font;
- wrap.checked=appearance.wrap;
- choice.onchange=font.onchange=wrap.onchange=()=>{
-  const mode=choice.value;
-  saveWirelessMode(mode);
-  saveWirelessAppearance({font:font.value,wrap:wrap.checked});
-  $("#wireless-launch").href="/display?mode="+mode+"&font="+font.value+"&wrap="+Number(wrap.checked);
-  $("#wireless-description").textContent=mode==="mirror"?
-   "Show the same text and indicators as the dashboard, including temporary messages.":
-   "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume. Temporary receiver messages take priority. This does not change automatic renaming.";
- };
- choice.onchange();
+ $("#wireless-mode").onchange=ev=>saveWireless({mode:ev.target.value});
+ $("#wireless-font").onchange=ev=>saveWireless({font:ev.target.value});
+ $("#wireless-wrap").onchange=ev=>saveWireless({wrap:ev.target.checked});
+ updateWireless();
 }
 if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions()+'</select></label></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
@@ -231,11 +254,15 @@ function updateLogs(el){
  const top=el.scrollTop,follow=el.scrollHeight-el.clientHeight-top<=4;
  el.textContent=next;el.scrollTop=follow?el.scrollHeight:top;
 }
+let wirelessPending=0,wirelessQueue=Promise.resolve();
 let refreshSequence=0,streamActive=false,lastStream=0,eventStream=null;
 function applyState(next,force=false){
+ // A snapshot already in flight can precede an acknowledged edit.
+ if(state?.wireless&&next.wireless&&next.wireless.revision<state.wireless.revision)next.wireless=state.wireless;
  state=next;updateHeader();if(page==="logs"&&$("#log-content"))updateLogs($("#log-content"));
  else if(force||!$("#content").children.length)render();
  else if(page==="dashboard")updateDashboard();
+ else if(page==="wireless")updateWireless();
  else if(page==="inputs"){
   document.querySelectorAll('#content tr[data-id]').forEach(row=>{
    const input=state.inputs[row.dataset.id];if(!input)return;

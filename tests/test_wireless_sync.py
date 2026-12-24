@@ -1,0 +1,67 @@
+import http.client
+import json
+import threading
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from app import Manager, Store, ThreadingHTTPServer, handler
+
+
+class WirelessSyncTests(unittest.TestCase):
+    def test_clients_and_restart(self):
+        with TemporaryDirectory() as directory:
+            store=Store(Path(directory))
+            store.auth.update(REQUIRE_AUTH=True,AUTH_USER="test",AUTH_PSWD="test")
+            manager=Manager(store)
+            manager.status.update(connected=True,power="on",display="DVD",listening_mode="Stereo",audio_format="DTS")
+            server=ThreadingHTTPServer(("127.0.0.1",0),handler(manager))
+            thread=threading.Thread(target=server.serve_forever,kwargs={"poll_interval":.01},daemon=True)
+            thread.start()
+            def client():
+                return http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+            def post(data,cookie="",path="/api/wireless",expected=200):
+                with_client=client()
+                try:
+                    with_client.request("POST",path,json.dumps(data),{"Content-Type":"application/json","Cookie":cookie})
+                    reply=with_client.getresponse()
+                    self.assertEqual(reply.status,expected)
+                    return json.loads(reply.read()),reply.getheader("Set-Cookie")
+                finally: with_client.close()
+            def login():
+                return post({"username":"test","password":"test"},path="/api/login")[1].split(";")[0]
+            display=client()
+            try:
+                post({"mode":"codec"},expected=401)
+                phone,screen=login(),login()
+                self.assertNotEqual(phone,screen)
+                display.request("GET","/api/display/events",headers={"Cookie":screen})
+                stream=display.getresponse()
+                self.assertEqual(stream.status,200)
+                def receive():
+                    self.assertEqual(stream.readline(),b"event: state\n")
+                    snapshot=json.loads(stream.readline()[6:])
+                    self.assertEqual(stream.readline(),b"\n")
+                    return snapshot
+                self.assertEqual(receive()["wireless"]["mode"],"mirror")
+                for change in ({"mode":"listening"},{"font":"round","wrap":False},{"mode":"codec"}):
+                    latest=post(change,phone)[0]["wireless"]
+                    self.assertEqual(receive()["wireless"],latest)
+                self.assertEqual(latest["revision"],3)
+                self.assertGreater(latest["updated_at_ms"],0)
+                self.assertEqual((latest["mode"],latest["font"],latest["wrap"]),("codec","round",False))
+                self.assertEqual(post({"mode":"codec"},phone)[0]["wireless"],latest)
+                for invalid in ({"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
+                    post(invalid,phone,expected=400)
+                self.assertEqual(manager.snapshot()["wireless"],latest)
+                self.assertEqual(Manager(Store(Path(directory))).display_snapshot()["wireless"],latest)
+                self.assertIsNone(manager.control_request)
+                self.assertTrue(manager.actions.empty())
+                post({},screen,path="/api/logout")
+                self.assertEqual(stream.readline(),b"event: auth\n")
+                stream.close()
+            finally:
+                display.close()
+                server.shutdown()
+                server.server_close()
+                thread.join()

@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.27"
+VERSION = "0.2.28"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -400,6 +400,21 @@ def panel_indicators(status):
     if status.get("muted") is True:flags.append("MUTING")
     return flags
 
+WIRELESS_DEFAULTS={"mode":"mirror","font":"matrix","wrap":True,"revision":0,"updated_at_ms":0}
+
+def wireless_settings(changes,existing):
+    """Merge one client edit. Only the server assigns its order and timestamp."""
+    if not isinstance(changes,dict) or not changes or changes.keys()-{"mode","font","wrap"}:
+        raise ValueError("Expected wireless mode, font or wrap")
+    result={**existing,**changes}
+    if result["mode"] not in ("mirror","listening","codec"):
+        raise ValueError("Invalid wireless mode")
+    if result["font"] not in ("matrix","round","block","mono","sans"):
+        raise ValueError("Invalid wireless font")
+    if type(result["wrap"]) is not bool:
+        raise ValueError("Invalid wireless wrap")
+    return result
+
 class Store:
     def __init__(self, directory):
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
@@ -410,6 +425,7 @@ class Store:
         self.settings.pop("restore_no_audio",None)  # retired; do not migrate its value
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
+        self.wireless=self.load("wireless.json",WIRELESS_DEFAULTS)
         self.profile=validate_profile(self.load("profile.json",{"icon":"initial","image":None}))
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
         self.mappings = self.load("mappings.json", DEFAULT_MAPS)
@@ -450,6 +466,16 @@ class Store:
             if type(self.settings[key])!=int or not 1<=self.settings[key]<=MAX_DISPLAY_SECONDS:
                 self.settings[key]=DEFAULT_SETTINGS[key]
         for name, data in (("inputs.json",self.inputs),("mappings.json",self.mappings),("config.json",self.settings)): self.save(name,data)
+    def update_wireless(self,changes):
+        with self.lock:
+            updated=wireless_settings(changes,self.wireless)
+            if updated!=self.wireless:
+                updated["revision"]+=1
+                updated["updated_at_ms"]=time.time_ns()//1_000_000
+                self.save("wireless.json",updated)
+                self.wireless=updated
+            return self.wireless.copy()
+
     def load(self, name, default):
         p = self.directory/name
         return json.loads(p.read_text()) if p.exists() else copy.deepcopy(default)
@@ -1497,10 +1523,11 @@ class Manager:
         with self.store.lock:
             status=copy.deepcopy(self.status)
             wakeup=self.display_wakeup
+            wireless=self.store.wireless.copy()
             item=self.store.inputs.get(status.get("active"),{})
             mirror=mirror_message(status,item,self.store.settings["display_width"])
         power=status.get("power") if status.get("connected") else "unknown"
-        result={"power":power,"wakeup":wakeup}
+        result={"power":power,"wakeup":wakeup,"wireless":wireless}
         if power!="on": return result
         fields=status.get("panel_audio") or []
         def audio_text(value):
@@ -1537,7 +1564,7 @@ class Manager:
             status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
             profile=self.store.profile
             avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
-            return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
+            return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,"wireless":self.store.wireless.copy(),**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -1709,6 +1736,9 @@ def handler(manager):
                         if changed: sessions.clear()
                         manager.log("WebUI authentication settings updated")
                         return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()} if changed else None)
+                    elif path=="/api/wireless":
+                        try: wireless=store.update_wireless(data)
+                        except OSError: return self.respond(500,{"error":"Could not save wireless settings"})
                     elif path=="/api/profile":
                         profile=validate_profile({"image":store.profile["image"],**data})
                         store.save("profile.json",profile);store.profile=profile
@@ -1796,6 +1826,7 @@ def handler(manager):
                             manager.actions.put_nowait(data)
                     else:return self.respond(404,{"error":"Not found"})
                 manager.state_changed()
+                if path=="/api/wireless": return self.respond(200,{"ok":True,"wireless":wireless})
                 return self.respond(200,{"ok":True})
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError): return
             except (ValueError,KeyError,TypeError,queue.Full) as e:return self.respond(400,{"error":str(e)})

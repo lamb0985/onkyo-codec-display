@@ -17,14 +17,19 @@ frame.onload=async()=>{
   const page=new DOMParser().parseFromString(markup,"text/html");
   page.querySelector("script").remove();
   d.body.innerHTML=page.body.innerHTML;
-  const commands=[];
+  const commands=[],edits=[];
   const sample={status:{model:"TX-RZ50",connected:true,power:"on",active:"10",control_inputs:{"10":"Volume"},
    panel_indicators:["DOLBY","SURR","MUTING"],display:"Surround -32.0",volume_db:"-32.0",listening_modes:["Stereo","Dolby Surround"],
    current_listening_mode:"Dolby Surround",mode_source:["10","hdmi 1","pcm","48 khz","2.0 ch"]},
-   settings:{host:"test"},auth:{AUTH_USER:"test",REQUIRE_AUTH:true},inputs:{},logs:[]};
+   wireless:{mode:"mirror",font:"matrix",wrap:true,revision:0},settings:{host:"test"},auth:{AUTH_USER:"test",REQUIRE_AUTH:true},inputs:{},logs:[]};
   w.EventSource=undefined;
   w.fetch=async(path,options)=>{
    if(path==="/api/receiver-control")commands.push(JSON.parse(options.body));
+   if(path==="/api/wireless"){
+    const edit=JSON.parse(options.body);edits.push(edit);
+    sample.wireless={...sample.wireless,...edit,revision:sample.wireless.revision+1};
+    return {ok:true,json:async()=>({wireless:sample.wireless})};
+   }
    return {ok:true,json:async()=>sample};
   };
   const panel=d.createElement("script");
@@ -78,7 +83,13 @@ frame.onload=async()=>{
   const font=d.querySelector("#wireless-font"),wrap=d.querySelector("#wireless-wrap");
   check(font.options.length===5&&font.value==="matrix"&&wrap.checked,"Wireless defaults");
   font.value="round";font.dispatchEvent(new w.Event("change"));wrap.click();
-  check(d.querySelector("#wireless-launch").getAttribute("href")==="/display?mode=listening&font=round&wrap=0","Wireless options");
+  await new Promise(resolve=>setTimeout(resolve,0));
+  check(JSON.stringify(edits)===JSON.stringify([{mode:"listening"},{font:"round"},{wrap:false}]),"Wireless writes");
+  check(d.querySelector("#wireless-launch").getAttribute("href")==="/display","Stale settings in link");
+  w.applyState({...sample,wireless:{...sample.wireless,mode:"codec",revision:4}});
+  check(choice.value==="codec","Remote mode not synced");
+  w.applyState({...sample,wireless:{...sample.wireless,mode:"mirror",revision:2}});
+  check(choice.value==="codec","Stale reply overrode wireless mode");
   d.querySelector('[data-page="dashboard"]').click();
   d.querySelector('[data-page="wireless"]').click();
   check(d.querySelector("#wireless-font").value==="round"&&!d.querySelector("#wireless-wrap").checked,"Wireless preferences");
@@ -87,7 +98,7 @@ frame.onload=async()=>{
    frame.style.width=width+"px";
    check(box("#wireless-font").right<=width&&box("#wireless-wrap").width>=16,"Wireless layout "+width);
   }
-  check(commands.length===1,"Wireless selection sent a receiver command");
+  check(edits.length===3&&commands.length===1,"Unexpected writes");
   result.textContent="PASS: remote layout and actions";
  }catch(error){result.textContent="FAIL: "+error.message}
 };

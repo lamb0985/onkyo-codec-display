@@ -4,18 +4,9 @@ context.localStorage.setItem=context.localStorage.set;
 context.localStorage.getItem=context.localStorage.get;
 for(const name of ["panel","vfd","display"])vm.runInContext(fs.readFileSync("web/"+name+".js","utf8"),context);
 vm.runInContext(`
-assert.equal(wirelessMode(),"mirror");
-assert.equal(wirelessAppearance().font,"matrix");
-assert.equal(wirelessAppearance().wrap,true);
-saveWirelessAppearance({font:"sans",wrap:false});
-assert.equal(wirelessAppearance().font,"sans");
-assert.equal(wirelessAppearance().wrap,false);
-location.search="?font=round&wrap=1";
-assert.equal(wirelessAppearance().font,"round");
-assert.equal(wirelessAppearance().wrap,true);
-location.search="?font=constructor&wrap=0";
-assert.equal(wirelessAppearance().font,"matrix");
-location.search="";
+assert.equal(wirelessDefaults.mode,"mirror");
+assert.equal(wirelessDefaults.font,"matrix");
+assert.equal(wirelessDefaults.wrap,true);
 for(const portrait of [false,true]){
  const label="Dolby Atmos / Dolby TrueHD";
  assert.equal(vfdRows(label,"-32.0",portrait,false).join("|"),label+"  -32.0");
@@ -23,12 +14,6 @@ for(const portrait of [false,true]){
  assert.equal(vfdRows(label,"-32.0",portrait,true).join(" "),label+" -32.0");
  assert.equal(vfdRows("DTS-HD Master Audio -32.0","",portrait,false).length,1);
 }
-saveWirelessMode("codec");
-assert.equal(wirelessMode(),"codec");
-location.search="?mode=listening";
-assert.equal(wirelessMode(),"listening");
-location.search="?mode=other";
-assert.equal(wirelessMode(),"codec");
 const status={display:"DVD  -32.0",listening:"Dolby Surround",codec:"DTS-HD Master Audio"};
 assert.equal(wirelessText(status,"mirror"),"DVD  -32.0");
 assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");

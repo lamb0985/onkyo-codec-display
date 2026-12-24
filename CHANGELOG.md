@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.28: share Wireless Display mode, font and word wrap across devices using the existing live stream. The server saves the latest settings and restores them on reconnect. Dashboard fonts remain local.
+
 - 0.2.27: hide inactive indicators, color active Dolby and DTS marks red, flash MUTE red and add a small dB suffix. Wireless Display mirrors temporary receiver messages before resuming the selected full name. Distinguish TX-RZ50 listening-mode and input-format factory labels.
 
 - 0.2.26: use scalable TX-RZ50 indicator artwork and pure black on the dashboard and Wireless Display. Show dot-matrix cursors only for NET. Choose a dashboard font independently of the wireless font. Render readouts at higher pixel densities.
