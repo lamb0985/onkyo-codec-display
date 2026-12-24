@@ -27,7 +27,7 @@ class MockAVR:
         self.stop=threading.Event()
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-        self.mode_accept=True; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
+        self.mode_accept=True; self.mode_transition=False; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
@@ -73,6 +73,11 @@ class MockAVR:
                                 fields=self.audio.split(",")
                                 fields[4]={"LMD00":"Stereo","LMD01":"Direct","LMD80":"Dolby Atmos" if "Atmos" in fields[1] else "Dolby Surround","LMD82":"DTS:X" if fields[1]=="DTS:X" else "DTS Neural:X"}[cmd]
                                 self.audio=",".join(fields)
+                                if self.mode_transition:
+                                    self.audio="IFAHDMI 1,,,,,,"
+                                    self.menu="\x12\x13 DSur"
+                                    self.push(self.display())
+                                    self.push(self.audio)
                             response=cmd
                         elif cmd=="FLDQSTN": response=self.display()
                         elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model><selectorlist><selector id="10" name="BD/DVD" value="1" zone="07"/><selector id="2B" name="NET" value="1" zone="07"/><selector id="80" name="Source" value="1" zone="06"/></selectorlist></response>' 
@@ -349,7 +354,7 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(m.status["control_result"],"Listening mode confirmed: Dolby Atmos")
                 avr.mode_accept=False
                 control("Stereo")
-                self.assertTrue(wait_for(lambda:not m.control_request,timeout=6))
+                self.assertTrue(wait_for(lambda:not m.control_request,timeout=10))
                 self.assertIn("not confirmed",m.status["control_result"])
                 self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
                 self.assertEqual(avr.commands.count("LMD00"),2)
@@ -361,6 +366,55 @@ class TestPush(unittest.TestCase):
                 self.assertIn("audio source changed",m.status["control_result"])
                 self.assertEqual(avr.commands.count("LMD80"),1)
                 self.assertTrue(s.settings["paused"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_mode_transition_keeps_status_and_confirms_before_display_returns(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR();avr.name="Action";avr.mode_transition=True
+            avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,Game-Action,5.1.4 ch,"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
+            s.inputs["10"].update(original_name="Volume",current_name="Action")
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                before=m.snapshot()["status"]
+                self.assertEqual(before["control_inputs"]["10"],"BD/DVD")
+                self.assertEqual(s.inputs["10"]["original_name"],"Volume")
+                with s.lock:m.queue_control({"action":"listening-mode","value":"Dolby Surround","source":before["mode_source"]})
+                self.assertTrue(wait_for(lambda:m.overlay_due is not None or avr.menu is not None))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="settling" and "DSur" in m.status["display"]))
+                time.sleep(.35)
+                status=m.snapshot()["status"]
+                self.assertEqual(status["audio_format"],"PCM")
+                self.assertEqual(status["current_listening_mode"],"Game-Action")
+                self.assertEqual(status["output_channels"],"5.1.4 ch")
+                self.assertIn("PCM",status["panel_indicators"])
+                self.assertTrue(status["control_pending"])
+                self.assertFalse(m.menu_busy)
+                self.assertEqual(avr.name,"Action")
+                # Valid receiver feedback arrives before the physical overlay clears.
+                avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,Dolby Audio - Surr,5.1.4 ch,"
+                started=time.monotonic();avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:not m.control_request,timeout=1))
+                self.assertLess(time.monotonic()-started,1)
+                self.assertEqual(m.status["control_result"],"Listening mode confirmed: Dolby Surround")
+                self.assertEqual(m.snapshot()["status"]["current_listening_mode"],"Dolby Surround")
+                self.assertEqual(avr.name,"Action","never rename over a native notification")
+                # A real menu entering during the notification stops all queries.
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.menu_busy))
+                count=len(avr.commands);time.sleep(.4)
+                self.assertEqual(count,len(avr.commands))
+                self.assertEqual(avr.name,"Action")
+                # Menu exit is push-driven; active input rename is immediate.
+                avr.menu=None;started=time.monotonic();avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:avr.name=="Surround",timeout=.75))
+                self.assertTrue(wait_for(lambda:m.status["display"].startswith("Surround"),timeout=.75))
+                self.assertLess(time.monotonic()-started,.75)
+                self.assertEqual(avr.commands.count("LMD80"),1)
+                self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],["sNMCSLBD NMSurround"])
             finally:
                 stop.set();worker.join(3);avr.close()
 

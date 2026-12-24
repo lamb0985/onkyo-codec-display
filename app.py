@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.20"
+VERSION = "0.2.21"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -15,6 +15,8 @@ TEST_WAIT_SECONDS = 20
 ORIGINAL_NAME_SECONDS = 1
 DISPLAY_TYPE_SECONDS = 1
 MAX_DISPLAY_SECONDS = 300
+MODE_TRANSITION_SECONDS = 8
+MODE_VERIFY_INTERVAL = 0.2
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -192,9 +194,21 @@ def reported_mode(fields):
         return "Multichannel"
     return mode
 
+def usable_audio(fields):
+    # IFA can briefly be empty/N/A during DSP reconfiguration.
+    return len(fields)>=6 and all(normalize(fields[i]) not in ("","na","none","unknown") for i in (0,1,4))
+
 def mode_source(active,fields):
     # Input signal only: do not confuse the current output layout with the source.
-    return [active,*[x.strip().casefold() for x in fields[:4]]] if active and len(fields)>=6 else None
+    return [active,*[x.strip().casefold() if normalize(x) not in ("","na","none","unknown") else "" for x in fields[:4]]] if active and usable_audio(fields) else None
+
+def mode_overlay_matches(display,modes):
+    # Native Dolby icon bytes are display readback only, never sent as a name.
+    text=display.replace("\x12\x13","").strip()
+    text=re.sub(r"^DD\s+","",text,flags=re.I)
+    return bool(text) and any(normalize(text) in {
+        normalize(name),normalize(FACTORY_NAMES["listening_modes"].get(name,name))
+    } for name in modes)
 
 def compatible_modes(fields):
     if len(fields)<6: return {}
@@ -486,6 +500,7 @@ class PushReceiver(Receiver):
         self.names={}
         self.closed=False
         self.verifying_write=False
+        self.rename_target=None
 
     def close(self):
         self.closed=True
@@ -549,8 +564,9 @@ class PushReceiver(Receiver):
     def rename(self,id,target):
         if self.events: raise ReceiverEventPending("Receiver activity arrived before rename")
         self.verifying_write=True
+        self.rename_target=(id,target)
         try: super().rename(id,target)
-        finally: self.verifying_write=False
+        finally: self.verifying_write=False; self.rename_target=None
 
     def send(self,command,expected=None,write=False):
         if self.closed: raise ConnectionError("Receiver session closed")
@@ -574,6 +590,15 @@ class PushReceiver(Receiver):
                 self.remember(message)
                 return message
             self.remember(message,notify=True)
+            # An actual FLD echo of this active input's new name is evidence
+            # that the rename reached the receiver. Read the stored name back
+            # immediately rather than always sitting out the write timeout.
+            if write and self.rename_target and message.startswith("FLD"):
+                id,target=self.rename_target
+                if self.values.get("SLI")=="SLI"+id:
+                    try: display=bytes.fromhex(message[3:]).decode("utf-8","replace").strip()
+                    except ValueError: display=""
+                    if normal_display(display,target): return
 
 class Manager:
     def __init__(self,store):
@@ -587,6 +612,8 @@ class Manager:
         self.original_transition=None; self.last_write_started=0
         self.brief_display=None; self.brief_seen=None
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
+        self.mode_overlay_until=0; self.mode_overlay_modes=set()
+        self.overlay_due=None
         self.state_condition=threading.Condition(); self.state_revision=0
     def state_changed(self):
         with self.state_condition:
@@ -612,6 +639,7 @@ class Manager:
         # Caller holds store.lock. Keep monitoring; preview cleanup is deferred until Resume.
         self.cancel_tests()
         self.control_request=None
+        self.clear_mode_overlay()
         while not self.actions.empty():
             try: self.actions.get_nowait()
             except queue.Empty: break
@@ -688,6 +716,23 @@ class Manager:
             self.state_changed()
             return True
 
+    def clear_mode_overlay(self):
+        self.mode_overlay_until=0; self.mode_overlay_modes=set(); self.overlay_due=None
+
+    def start_mode_overlay(self,now,modes):
+        self.mode_overlay_until=now+MODE_TRANSITION_SECONDS
+        self.mode_overlay_modes=set(modes)
+
+    def classify_mode_overlay(self,display,now):
+        if now>=self.mode_overlay_until or not mode_overlay_matches(display,self.mode_overlay_modes):
+            self.overlay_due=None
+            return False
+        self.menu_busy=False
+        self.overlay_due=now+MODE_VERIFY_INTERVAL
+        self.event_due=None
+        self.note("Receiver listening mode notification; waiting for normal display","settling")
+        return True
+
     def process_mode_control(self,r,settings,request):
         def finish(message,confirmed=False):
             with self.store.lock:
@@ -695,7 +740,7 @@ class Manager:
                     self.control_request=None
                     self.status["control_result"]=message
             self.log(message)
-            if confirmed and not self.power_off:
+            if confirmed and not self.power_off and self.overlay_due is None:
                 self.schedule_event(time.monotonic())
             self.state_changed()
             return True
@@ -712,28 +757,42 @@ class Manager:
                     return finish("Listening mode not applied: audio source changed")
                 with self.store.lock:
                     if self.control_request is not request: return True
+                self.start_mode_overlay(time.monotonic(),[request["mode"]])
                 reply=r.send(request["command"])
                 request["sent"]=True
-                request["verify_until"]=time.monotonic()+3
+                request["verify_until"]=time.monotonic()+MODE_TRANSITION_SECONDS
                 request["next_verify"]=0
                 # eISCP may echo a shared or different LMD code. IFA is authoritative.
                 r.values.pop("IFA",None)
-                self.status["panel_audio"]=[]
                 self.state_changed()
                 if reply.startswith("LMD"):
                     self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
             if time.monotonic()<request["next_verify"]: return True
-            message=r.send("IFAQSTN")
+            if self.status.get("active")!=request["source"][0]:
+                return finish("Listening mode not confirmed: audio source changed")
+            # Prefer the newest authoritative push; query only when missing.
+            message=r.observed("IFA") if r.values.get("IFA") and not request.get("queried") else r.send("IFAQSTN")
+            request["queried"]=True
             fields=message[3:].split(",")
             self.handle_push(message,time.monotonic(),settings,self.store.snapshot()["inputs"])
             actual=reported_mode(fields)
-            if mode_source(self.status.get("active"),fields)!=request["source"]:
-                return finish("Listening mode not confirmed: audio source changed")
-            if actual==request["mode"]:
-                return finish("Listening mode confirmed: "+request["mode"],True)
+            source=mode_source(self.status.get("active"),fields)
+            if source:
+                # A temporarily missing sample rate or channel count isn't a
+                # new signal. Wait for the original signal to be fully reported.
+                if any(old and new and old!=new for old,new in zip(request["source"],source)):
+                    return finish("Listening mode not confirmed: audio source changed")
+                if all(not old or new==old for old,new in zip(request["source"],source)) and actual==request["mode"]:
+                    active=r.send("SLIQSTN")[3:].upper()
+                    if active!=request["source"][0]:
+                        self.handle_push("SLI"+active,time.monotonic(),settings,self.store.snapshot()["inputs"])
+                        return finish("Listening mode not confirmed: audio source changed")
+                    return finish("Listening mode confirmed: "+request["mode"],True)
             if time.monotonic()>=request["verify_until"]:
-                return finish("Listening mode not confirmed: receiver reports "+(fields[4] if len(fields)>4 and fields[4] else "unknown"))
-            request["next_verify"]=time.monotonic()+0.2
+                if not source:
+                    self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="")
+                return finish("Listening mode not confirmed: receiver reports "+(fields[4] if source else "unknown"))
+            request["next_verify"]=time.monotonic()+MODE_VERIFY_INTERVAL
             return True
         except ReceiverEventPending:
             # The transport raises this only before transmitting a command.
@@ -764,12 +823,16 @@ class Manager:
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             if self.status.get("active")!=value.upper():
-                self.brief_seen=None; self.status["panel_audio"]=[]
+                self.brief_seen=None; self.clear_mode_overlay()
+                self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="",control_result="")
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
         elif code=="IFA":
             fields=value.split(",")
+            if not usable_audio(fields) and now<self.mode_overlay_until:
+                # Keep the last valid status through a bounded DSP transition.
+                return
             self.status["panel_audio"]=fields
             self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         elif code=="FLD":
@@ -778,14 +841,16 @@ class Manager:
             self.status["display"]=display
             self.status["display_hex"]=value.upper()
             if settings["paused"] and not self.manual_work():
-                self.menu_busy=False
+                self.menu_busy=False; self.overlay_due=None
                 self.note("Paused; monitoring receiver updates","paused"); return
             if settings["menu_protection"] and inputs.get(self.status.get("active"),{}).get("current_name"):
                 if not self.pushed_display_normal(display,settings,inputs):
+                    if self.classify_mode_overlay(display,now): return
                     self.menu_busy=True; self.event_due=None; self.reset_observation()
                     self.note(f"Menu protection: pushed display busy ({display!r}); waiting for receiver update","menu_protection")
                     return
-                was_busy=self.menu_busy; self.menu_busy=False
+                was_busy=self.menu_busy or self.overlay_due is not None; self.menu_busy=False
+                self.overlay_due=None
                 if was_busy and self.transport: self.transport.values.pop("IFA",None)
                 if not was_busy:
                     if self.event_due is not None: self.schedule_event(now,fresh=False)
@@ -798,6 +863,7 @@ class Manager:
             if self.power_off:
                 self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None)
                 self.menu_busy=False
+                self.clear_mode_overlay()
                 self.original_transition=None
                 self.brief_seen=None
                 self.event_due=None; self.reset_observation()
@@ -810,14 +876,20 @@ class Manager:
                     for key in ("FLD","SLI","IFA","LMD"): self.transport.values.pop(key,None)
         elif code=="MVL": self.status["volume"]=value
         elif code=="AMT": self.status["muted"]={"00":False,"01":True}.get(value)
-        if code in ("LMD","IFV"): self.status["panel_audio"]=[]
+        if code=="LMD" and value!="11":
+            # LMD is a notification, not a complete IFA report. Preserve
+            # indicators and metadata until a new valid report arrives.
+            modes=[name for name,cmd in MODE_COMMANDS.items() if cmd==value]
+            if modes:
+                self.start_mode_overlay(now,modes)
+                if self.menu_busy and self.classify_mode_overlay(self.status["display"],now): return
         if code=="LMD" and value=="11":
             self.event_due=None; self.reset_observation()
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
         if code=="IFA" and pure_audio(self.status["listening_mode"]):
             self.event_due=None; self.reset_observation()
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
-        if self.menu_busy or self.power_off: return
+        if self.menu_busy or self.power_off or self.overlay_due is not None: return
         if code in ("SLI","IFA","IFV","LMD","PWR","FLD"):
             self.reset_observation(); self.schedule_event(now)
         elif code in ("MVL","AMT","DIF","OSD") and self.event_due is not None:
@@ -827,7 +899,8 @@ class Manager:
 
     def follow_up(self,now,settings):
         """Bounded settling/preview/restore checks, never periodic polling."""
-        if self.menu_busy or self.power_off: return
+        if self.menu_busy or self.power_off or self.overlay_due is not None: return
+        if self.event_due is not None and self.event_due>now: return
         operation=self.status.get("operation")
         if self.preview is not None and self.preview["until"]>now:
             self.event_due=self.preview["until"]
@@ -888,6 +961,7 @@ class Manager:
         if isinstance(r,PushReceiver) and settings["menu_protection"]:
             live_display=r.display()
             if not self.pushed_display_normal(live_display,settings,self.store.snapshot()["inputs"]):
+                if self.classify_mode_overlay(live_display,time.monotonic()): return False
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({live_display!r}); waiting for receiver update","menu_protection"); return False
         field=r.name(id); current=field.strip()
@@ -907,6 +981,7 @@ class Manager:
             display=r.display()
             if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
                 if not normal_display(display,active_name,settings["display_width"]):
+                    if self.classify_mode_overlay(display,time.monotonic()): return False
                     self.menu_busy=True
                     self.reset_observation(); self.note(f"Menu protection: display busy ({display!r}); renaming suspended","menu_protection")
                 else:
@@ -1033,6 +1108,7 @@ class Manager:
             active_known=self.status.get("active")
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
                 self.status["display"]=first_display
+                if self.classify_mode_overlay(first_display,time.monotonic()): return
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
@@ -1043,12 +1119,21 @@ class Manager:
             observed_current=r.observed_name(active).strip()
             if not normal_display(first_display or "",observed_current,settings["display_width"]):
                 self.status["display"]=first_display or ""
+                if self.classify_mode_overlay(first_display or "",time.monotonic()): return
                 with self.store.lock:
                     self.store.inputs[active]["current_name"]=observed_current
                     self.store.save("inputs.json",self.store.inputs)
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
+        if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until:
+            # Never rename based on a transient/incomplete signal.
+            if pushed: r.values.pop("IFA",None)
+            self.note("Waiting for receiver audio confirmation","settling")
+            # Bound retries to this DSP transition; no background polling.
+            self.event_due=min(self.mode_overlay_until,time.monotonic()+MODE_VERIFY_INTERVAL)
+            self.event_budget=3
+            return
         self.status["panel_audio"]=fields
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try:
@@ -1076,6 +1161,7 @@ class Manager:
         display=self.status["display"]
         expected=(key,display)
         if settings["menu_protection"] and not normal_display(display,current,settings["display_width"]):
+            if self.classify_mode_overlay(display,time.monotonic()): return
             self.menu_busy=True; self.reset_observation(); self.note(f"Menu protection: display busy ({display!r}); renaming suspended","menu_protection"); return
         self.menu_busy=False
         if pushed and item.get("current_name")!=current:
@@ -1236,6 +1322,7 @@ class Manager:
                     address=wanted; self.status["connected"]=True
                     self.status.update(active=None,power="unknown",panel_audio=[],muted=None)
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
+                    self.clear_mode_overlay()
                     if self.brief_display is None: self.brief_seen=None
                     self.note("Connected; listening for receiver-pushed updates","waiting")
                     self.schedule_event(now)
@@ -1255,6 +1342,8 @@ class Manager:
                 request=self.control_request
                 if request and request.get("sent"):
                     timeout=max(0.001,min(0.25,request.get("next_verify",0)-time.monotonic()))
+                if self.overlay_due is not None:
+                    timeout=min(timeout,max(0.001,self.overlay_due-time.monotonic()))
                 if transport.receive(timeout):
                     for _ in range(63):
                         if not transport.receive(0.001): break
@@ -1266,12 +1355,18 @@ class Manager:
                 now=time.monotonic()
                 if self.control_request is not None:
                     if self.process_control(transport,settings): continue
+                if self.overlay_due is not None and now>=self.overlay_due:
+                    # Only probe a recognized, bounded mode notification.
+                    # Any other busy display immediately restores menu protection.
+                    reply=transport.send("FLDQSTN")
+                    self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
+                    continue
                 if self.status["power"]=="unknown":
                     reply=transport.observed("PWR")
                     self.handle_push(reply,now,settings,self.store.snapshot()["inputs"])
                     if self.status["power"]=="unknown": raise RuntimeError("Power state unavailable")
                     if self.power_off: continue
-                if self.event_due is not None and now>=self.event_due and not self.menu_busy and not self.power_off and self.event_budget>0:
+                if self.event_due is not None and now>=self.event_due and not self.menu_busy and self.overlay_due is None and not self.power_off and self.event_budget>0:
                     self.event_due=None; self.event_budget-=1
                     self.poll(transport)
                     if self.status["operation"]=="menu_protection":
@@ -1311,7 +1406,13 @@ class Manager:
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
             status["control_pending"]=self.control_request is not None
-            status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
+            # Volume was captured as an original name by some older installs.
+            # Do not alter stored restoration names; show the selector identity
+            # instead of this ambiguous front-panel status in the dashboard.
+            status["control_inputs"]={}
+            for id,label in self.control_inputs.items():
+                original=self.store.inputs.get(id,{}).get("original_name")
+                status["control_inputs"][id]=original if original and original.strip().casefold()!="volume" else label
             profile=self.store.profile
             avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
             return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
