@@ -39,26 +39,60 @@ function resizeAvatar(file){
 }
 function toast(text){const el=$("#toast");el.textContent=text;el.style.display="block";clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>el.style.display="none",3500)}
 async function apiFetch(path,options){const r=await fetch(path,options);if(r.status===401){location.replace("/login");throw Error("Sign in required")}return r}
-async function post(path,data){try{const r=await apiFetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();if(!r.ok)throw Error(a.error||r.status);toast(path==="action"||path==="receiver-control"?"Action queued; check receiver and logs":"Saved");await refresh(true);return true}catch(err){toast(err.message);return false}}
+async function post(path,data){try{const r=await apiFetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();if(!r.ok)throw Error(a.error||r.status);toast(path==="action"||path==="receiver-control"?"Action queued; check receiver and logs":"Saved");await refresh(path!=="receiver-control");return true}catch(err){toast(err.message);return false}}
 function updateHeader(){if(!state)return;const s=state.status,c=state.settings;$("#version").textContent=state.version;$("#logout").hidden=!state.auth.REQUIRE_AUTH;updateAvatar();$("#receiver").textContent=s.model+" · "+(c.host||"Receiver not configured");$("#connection").textContent=s.connected?"Connected":c.paused?"Paused":"Disconnected";$("#connection").classList.toggle("online",s.connected);$("#pause").textContent=c.paused||s.test_active?"Resume":"Pause";
 const operation=$("#operation");operation.textContent=({monitoring:"Monitoring",paused:"Paused",testing:"Testing",menu_protection:"Menu protection",settling:"Waiting for stability",transition:"Showing original name",display_brief:"Showing display type",test_failed:"Test failed",disconnected:"Disconnected",waiting:"Waiting"})[s.operation]||"Waiting";operation.title=s.message||"";if(s.test_pending)operation.textContent="Test queued";else if(s.test_cleanup)operation.textContent=s.operation==="menu_protection"?"Menu protection":"Test ending";}
+function listeningModeOptions(s){
+ const modes=s.listening_modes||[],current=s.current_listening_mode||s.listening_mode||"";
+ const placeholder=current&&!modes.includes(current)?current+" (current)":"Select listening mode";
+ return '<option value="" disabled'+(!modes.includes(current)?' selected':'')+'>'+e(placeholder)+'</option>'+
+  modes.map(mode=>'<option value="'+e(mode)+'"'+(mode===current?' selected':'')+'>'+e(mode)+'</option>').join("");
+}
 function receiverControls(s,c){
  const disabled=(!c.host||s.control_pending)?" disabled":"";
  const known=s.connected?s.power:"unknown";
  const inputs=Object.entries(s.control_inputs||{});
- return '<div class="panel"><h2>Receiver controls</h2>'+
- '<div class="row receiver-controls"><button id="power-on" class="primary"'+disabled+(known==="on"?" disabled":"")+'>Power On</button>'+help('Power On','Turns on the receiver over the network. Network Standby must be enabled.')+'<button id="power-off" class="danger"'+disabled+(known==="standby"?" disabled":"")+'>Power Off</button>'+help('Power Off','Places the receiver in standby without changing the automation pause setting.')+'<span class="muted">'+e(s.control_pending?"Command pending":known==="on"?"On":known==="standby"?"Standby":"Power unknown")+'</span></div>'+
- '<div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works even when automation is paused.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div></div>';
+ return '<div class="panel" id="receiver-control-panel"><h2>Receiver controls</h2>'+
+ '<div class="row receiver-controls"><button id="power-on" class="primary"'+disabled+(known==="on"?" disabled":"")+'>Power On</button>'+help('Power On','Turns on the receiver over the network. Network Standby must be enabled.')+'<button id="power-off" class="danger"'+disabled+(known==="standby"?" disabled":"")+'>Power Off</button>'+help('Power Off','Places the receiver in standby without changing the automation pause setting.')+'<span class="muted" id="receiver-power-status">'+e(s.control_pending?"Command pending":known==="on"?"On":known==="standby"?"Standby":"Power unknown")+'</span></div>'+
+ '<div class="grid receiver-selectors"><div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works even when automation is paused.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div>'+
+ '<div class="field"><div class="help-label"><label for="receiver-mode">Listening Mode</label>'+help("Listening Mode","Options are filtered by input codec and channel count for the TX-RZ50. Speaker layout and receiver settings may further restrict them. The receiver confirms the actual mode.")+'</div><select id="receiver-mode" data-source="'+e(JSON.stringify(s.mode_source||null))+'"'+disabled+(known!=="on"||!s.mode_source||!s.listening_modes?.length?" disabled":"")+'>'+listeningModeOptions(s)+'</select></div></div><p id="control-result" class="muted" role="status">'+e(s.control_result||"")+'</p></div>';
 }
 function bindDisplayTiming(form){
  const input=form.elements.show_original_before_switch,type=form.elements.show_display_type_briefly;
  input.onchange=()=>{if(input.checked)type.checked=false};
  type.onchange=()=>{if(type.checked)input.checked=false};
 }
+function dashboardStats(s){
+ return [["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]];
+}
+function updateDashboard(){
+ const s=state.status,c=state.settings,front=$("#front-panel");
+ if(!front){render();return}
+ const panel=panelMarkup(s);
+ if(front.dataset.markup!==panel){front.innerHTML=panel;front.dataset.markup=panel}
+ $("#receiver-message").textContent=s.message||"";
+ document.querySelectorAll(".stats .stat strong").forEach((el,i)=>{el.textContent=displayText(dashboardStats(s)[i][1]||"—")});
+ const template=document.createElement("template");template.innerHTML=receiverControls(s,c);
+ for(const id of ["power-on","power-off","receiver-input","receiver-mode"]){
+  const el=$("#"+id),next=template.content.querySelector("#"+id);
+  if(!el||!next)continue;
+  if(el.tagName==="SELECT"){
+   if(document.activeElement===el)continue;
+   if(el.innerHTML!==next.innerHTML)el.innerHTML=next.innerHTML;
+   el.value=next.value;
+   if(id==="receiver-mode")el.dataset.source=next.dataset.source;
+  }
+  // Do not mutate a focused select's options/source while the user is choosing.
+  // Backend validation rejects the old source if it changed in the meantime.
+  el.disabled=next.disabled;
+ }
+ $("#receiver-power-status").textContent=template.content.querySelector("#receiver-power-status").textContent;
+ $("#control-result").textContent=s.control_result||"";
+}
 function render(){if(!state)return;closeHelp();updateHeader();const s=state.status,c=state.settings;
 const root=$("#content");
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2>'+panelMarkup(s)+'<div class="muted">'+e(s.message)+'</div></div><div class="stats">'+[["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]].map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>'+receiverControls(s,c);$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})}}
-if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td>'+e(v.current_name||"—")+'</td><td>'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><div id="front-panel">'+panelMarkup(s)+'</div><div class="muted" id="receiver-message">'+e(s.message)+'</div></div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>'+receiverControls(s,c);$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=async ev=>{const value=ev.target.value,source=JSON.parse(ev.target.dataset.source);ev.target.blur();if(value)await post("receiver-control",{action:"listening-mode",value,source});if(page==="dashboard"&&state)updateDashboard()};for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});$("#front-panel").dataset.markup=panelMarkup(s)}
+if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";
  const rows=Object.entries(state.mappings[mapping]).sort().map(([name,label])=>{
@@ -81,8 +115,39 @@ function updateLogs(el){
  const top=el.scrollTop,follow=el.scrollHeight-el.clientHeight-top<=4;
  el.textContent=next;el.scrollTop=follow?el.scrollHeight:top;
 }
-let refreshSequence=0;
-async function refresh(force=false){const seq=++refreshSequence;try{const r=await apiFetch("/api/state");if(!r.ok)throw Error("API unavailable");const next=await r.json();if(seq!==refreshSequence)return;state=next;updateHeader();if(page==="logs"&&$("#log-content"))updateLogs($("#log-content"));else if(force||page==="logs"||(page==="dashboard"&&document.activeElement?.id!=="receiver-input"&&!activeHelp))render()}catch(err){if(seq!==refreshSequence)return;$("#connection").textContent="Offline";$("#connection").classList.remove("online")}}
+let refreshSequence=0,streamActive=false,lastStream=0,eventStream=null;
+function applyState(next,force=false){
+ state=next;updateHeader();if(page==="logs"&&$("#log-content"))updateLogs($("#log-content"));
+ else if(force||!$("#content").children.length)render();
+ else if(page==="dashboard")updateDashboard();
+ else if(page==="inputs"){
+  document.querySelectorAll('#content tr[data-id]').forEach(row=>{
+   const input=state.inputs[row.dataset.id];if(!input)return;
+   row.querySelector(".live-current").textContent=displayText(input.current_name||"—");
+   row.querySelector(".live-applied").textContent=displayText(input.last_applied_name||"—");
+  });
+ }
+}
+async function refresh(force=false){
+ const seq=++refreshSequence;
+ try{
+  const r=await apiFetch("/api/state");if(!r.ok)throw Error("API unavailable");
+  const next=await r.json();if(seq!==refreshSequence){if(force&&state)applyState(state,true);return}
+  applyState(next,force);
+ }catch(err){if(seq!==refreshSequence)return;$("#connection").textContent="Offline";$("#connection").classList.remove("online")}
+}
+function startLiveState(){
+ if(typeof EventSource!=="function")return;
+ try{eventStream=new EventSource("/api/events")}catch(err){streamActive=false;return}
+ eventStream.addEventListener("state",ev=>{
+  try{const next=JSON.parse(ev.data);streamActive=true;lastStream=Date.now();++refreshSequence;applyState(next)}
+  catch(err){streamActive=false}
+ });
+ eventStream.addEventListener("ping",()=>{streamActive=true;lastStream=Date.now()});
+ eventStream.addEventListener("auth",()=>{eventStream.close();location.replace("/login")});
+ eventStream.onerror=()=>{streamActive=false;refresh()};
+}
+
 $("#nav").onclick=ev=>{const b=ev.target.closest("[data-page]");if(!b)return;page=b.dataset.page;document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x===b));$("#title").textContent=b.textContent.trim().replace(/^\S+\s/,"");render()}
 let removePicture=false;
 $("#profile-button").onclick=()=>{
@@ -127,5 +192,11 @@ document.addEventListener("click",ev=>{
 document.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&activeHelp){const b=activeHelp;closeHelp();b.focus()}});
 window.addEventListener("resize",closeHelp);
 window.addEventListener("scroll",closeHelp,true);
-refresh(true);setInterval(refresh,3000);
+refresh(true);startLiveState();
+// EventSource reconnects itself. Poll only when streaming is unavailable or
+// when a proxy has stopped delivering the heartbeat.
+setInterval(()=>{if(!streamActive||Date.now()-lastStream>15000)refresh()},3000);
+window.addEventListener("pagehide",()=>eventStream?.close());
+window.addEventListener("pageshow",ev=>{if(ev.persisted){streamActive=false;startLiveState();refresh()}});
+
 

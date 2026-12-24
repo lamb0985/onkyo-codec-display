@@ -4,13 +4,13 @@
 
 Automatically display the current **audio codec or listening mode** on your Onkyo receiver's physical front panel, alongside the volume. OCD works around the lack of a permanent audio display mode by updating the selected input's name through the receiver's network control protocol (eISCP).
 
-**Preview release 0.2.19.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
+**Preview release 0.2.20.** Verified rename protocol on the Onkyo TX-RZ50; other receiver models are not confirmed. OCD is an independent project, not affiliated with Onkyo.
 
 ## Features
 
 - Live codec or listening-mode display with customizable nine-byte names.
 - Receiver-pushed updates, menu protection, and pause/resume.
-- Dashboard with receiver status, front-panel readback and status-derived indicators, power controls and input selection.
+- Dashboard with receiver status, front-panel readback and status-derived indicators, power controls, input selection and source-filtered listening mode selection with live WebUI updates.
 - Per-input enable/disable, original-name backups, manual tests and restoration.
 - 40 listening-mode and 18 audio-codec mappings, with factory labels and bulk editing.
 - Optional timed display modes, configuration import/export, live logs and WebUI authentication.
@@ -98,7 +98,7 @@ See the [installation guide](docs/INSTALLATION.md) for full instructions, includ
 
 ## Using OCD
 
-- **Dashboard:** monitor receiver activity, pause/resume automation, change inputs or control power. Power On requires reachable network standby.
+- **Dashboard:** monitor receiver activity, pause/resume automation, change inputs, select a listening mode compatible with the detected audio source, or control power. Live state streams to the WebUI; polling is only a fallback. Speaker layout, headphones and AVR settings may further restrict the available modes. OCD verifies the actual resulting mode and reports rejected or unconfirmed requests. IMAX and Pure Audio are not directly selectable through OCD. Power On requires reachable network standby.
 - **Input Management:** review saved original names, select enabled inputs and test or restore names. Verify originals if an older installation already renamed your inputs. Manual Restore pauses automation; Resume re-enables it.
 - **Audio Mappings:** edit aliases for listening modes and codecs, preview a name for 10 seconds, save individually or use Save All Changes. Restore Defaults replaces both mapping categories. See the [default mappings](docs/AUDIO_MAPPINGS.md).
 - **Settings:** select **Display Type** (Listening mode or Audio codec), configure timed display and menu protection, manage authentication and import/export configuration.

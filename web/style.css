@@ -54,3 +54,8 @@
 @media(prefers-reduced-motion:reduce){.lamp.blink{animation:none}}
 .display pre{font-size:clamp(15px,2.5vw,32px);overflow-wrap:anywhere;white-space:pre-wrap}
 @media(max-width:650px){.top .controls{justify-content:flex-start}.display{gap:6px;padding:8px}.lamp{font-size:8px}.signal-lamps{gap:4px}}
+
+.receiver-selectors{align-items:start}
+.receiver-selectors select{width:100%}
+#control-result:empty{display:none}
+#control-result{margin:0}

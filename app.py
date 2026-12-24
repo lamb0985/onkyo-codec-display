@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.19"
+VERSION = "0.2.20"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -162,6 +162,73 @@ def canonical_name(value,kind):
         match=re.fullmatch(r"(?:Dolby\s+(?:Audio\s*-\s*)?)?(Atmos|DSurr?|Surr|Surround)\s+\d(?:\.\d){1,2}(?:/\d(?:\.\d){1,2})?(?:\s*\(Dolby Audio - Surr\))?",value.strip(),re.I)
         if match: return "Dolby Atmos" if match.group(1).lower()=="atmos" else "Dolby Surround"
     return None
+
+# TX-RZ50 manual pp. 188–191; LMD codes from the eISCP command reference.
+# 80 and 82 are source-dependent; 40 is straight decoding. The resulting
+# listening mode is always checked against IFA, not inferred from the LMD echo.
+MODE_COMMANDS = {
+    "Stereo":"00","Direct":"01","Dolby Atmos":"80","Dolby Surround":"80",
+    "DTS:X":"82","DTS Neural:X":"82","Mono":"0F","All Channel Stereo":"0C",
+    "Mono Music":"13","Theater-Dimensional":"0D","Orchestra":"08","Unplugged":"09",
+    "Studio-Mix":"0A","TV Logic":"0B","Game-Action":"05","Game-Rock":"06",
+    "Game-RPG":"03","Game-Sports":"0E","THX Cinema":"42","THX Music":"44",
+    "THX Games":"45","THX Select Cinema":"50","THX Select Music":"51","THX Select Games":"52",
+    **{name:"40" for name in ("Dolby Digital","Dolby Digital Plus","Dolby TrueHD",
+        "DTS","DTS 96/24","DTS Express","DTS-HD Master Audio","DTS-HD High Resolution",
+        "DTS-ES Discrete","DTS-ES Matrix","Multichannel","DSD")}
+}
+DSP_MODES = ("Orchestra","Unplugged","Studio-Mix","TV Logic","Game-Action","Game-Rock","Game-RPG","Game-Sports")
+THX_MODES = ("THX Cinema","THX Music","THX Games")
+THX_SELECT = ("THX Select Cinema","THX Select Music","THX Select Games")
+
+def input_channel_count(value):
+    match=re.fullmatch(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?\s*(?:ch(?:annels?)?)?",value.strip(),re.I)
+    return sum(int(x or 0) for x in match.groups()) if match else None
+
+def reported_mode(fields):
+    if len(fields)<5: return ""
+    mode=canonical_name(fields[4],"listening_modes") or fields[4]
+    if mode=="PCM" and (input_channel_count(fields[3]) or 0)>2:
+        return "Multichannel"
+    return mode
+
+def mode_source(active,fields):
+    # Input signal only: do not confuse the current output layout with the source.
+    return [active,*[x.strip().casefold() for x in fields[:4]]] if active and len(fields)>=6 else None
+
+def compatible_modes(fields):
+    if len(fields)<6: return {}
+    codec=canonical_name(fields[1],"audio_codecs")
+    if not codec and normalize(fields[1]) in ("analog","analogpcm","musicfile"): codec="PCM"
+    if not codec: return {}
+    count=input_channel_count(fields[3])
+    if count is None and codec=="Multichannel PCM": count=3  # explicit multichannel format
+    known_dolby=codec in ("Dolby Digital","Dolby Digital Plus","Dolby TrueHD")
+    known_dts=codec in ("DTS","DTS 96/24","DTS Express","DTS-HD Master Audio","DTS-HD High Resolution","DTS-ES Discrete","DTS-ES Matrix")
+    object_format=codec in ("Dolby Atmos","DTS:X","IMAX DTS","IMAX DTS:X")
+    names=["Direct","Stereo"]
+    if codec=="DSD" and re.search(r"(?:5[.,]6|11[.,]2)\s*MHz",fields[2],re.I):
+        return {name:MODE_COMMANDS[name] for name in ("Stereo","All Channel Stereo","Mono Music")}
+    if codec=="Dolby Atmos": names.append("Dolby Atmos")
+    elif codec=="DTS:X": names.append("DTS:X")
+    # IMAX is automatic and conditional on an AVR setting, not a verified
+    # direct LMD command. Preserve current IMAX label in the UI.
+    elif not object_format and codec!="AAC":
+        if count is not None and count>2:
+            if known_dolby or known_dts or codec=="DSD": names.append(codec)
+            elif codec=="Multichannel PCM" or codec=="PCM": names.append("Multichannel")
+        if codec!="DTS Express": names.append("Dolby Surround")
+        # Mono PCM/music/DTS cannot use Neural:X. For unknown channel counts
+        # omit it unless the codec itself establishes multichannel input.
+        if (count is not None and count>1) or known_dolby or codec=="DSD":
+            names.append("DTS Neural:X")
+    if codec=="PCM" and count is not None and count<=2: names.append("Mono")
+    if codec!="AAC":
+        names.extend(DSP_MODES)
+        names.extend(("All Channel Stereo","Mono Music","Theater-Dimensional"))
+        if not object_format or codec=="IMAX DTS": names.extend(THX_MODES)
+        if (not object_format or codec=="IMAX DTS") and count==6 and codec!="DTS-ES Discrete": names.extend(THX_SELECT)
+    return {name:MODE_COMMANDS[name] for name in names}
 
 def safe_legacy_label(value,limit=10,convert_marker=True):
     # v0.2.2 used both the actual pair and a textual marker for native glyphs.
@@ -520,6 +587,17 @@ class Manager:
         self.original_transition=None; self.last_write_started=0
         self.brief_display=None; self.brief_seen=None
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
+        self.state_condition=threading.Condition(); self.state_revision=0
+    def state_changed(self):
+        with self.state_condition:
+            self.state_revision+=1
+            self.state_condition.notify_all()
+
+    def wait_for_state(self,revision,timeout):
+        with self.state_condition:
+            self.state_condition.wait_for(lambda:self.state_revision!=revision,timeout)
+            return self.state_revision
+
     def reset_observation(self):
         self.stable_key=None; self.stable_reads=0
     def cancel_tests(self):
@@ -554,9 +632,21 @@ class Manager:
             command="PWR01" if value=="on" else "PWR00"
         elif action=="input" and isinstance(value,str) and value in self.control_inputs:
             command="SLI"+value
+        elif action=="listening-mode" and isinstance(value,str):
+            fields=self.status.get("panel_audio") or []
+            source=mode_source(self.status.get("active"),fields)
+            if not self.status.get("connected") or self.status.get("power")!="on" or not source:
+                raise ValueError("Receiver audio source is not available")
+            if data.get("source")!=source: raise ValueError("Audio source changed; choose a listening mode again")
+            options=compatible_modes(fields)
+            if value not in options: raise ValueError("Listening mode is not compatible with the current source")
+            command="LMD"+options[value]
         else: raise ValueError("Invalid receiver control")
         self.control_request={"command":command,"expires":time.monotonic()+15,
                               "address":(self.store.settings["host"],self.store.settings["port"])}
+        if action=="listening-mode":
+            self.control_request.update(mode=value,source=source,sent=False)
+            self.status["control_result"]=""
         self.original_transition=None
         self.control_generation+=1
         self.log("Receiver control queued: "+command)
@@ -570,6 +660,8 @@ class Manager:
             if request["address"]!=(settings["host"],settings["port"]) or request["address"]!=(self.store.settings["host"],self.store.settings["port"]):
                 self.control_request=None; self.log("Receiver control cancelled: address changed"); return True
             command=request["command"]
+        if "mode" in request:
+            return self.process_mode_control(r,settings,request)
         try:
             # Explicit user controls are not automatic rename operations.
             # Use the existing connection and never retry an unconfirmed write.
@@ -593,7 +685,62 @@ class Manager:
         else:
             with self.store.lock:
                 if self.control_request is request:self.control_request=None
+            self.state_changed()
             return True
+
+    def process_mode_control(self,r,settings,request):
+        def finish(message,confirmed=False):
+            with self.store.lock:
+                if self.control_request is request:
+                    self.control_request=None
+                    self.status["control_result"]=message
+            self.log(message)
+            if confirmed and not self.power_off:
+                self.schedule_event(time.monotonic())
+            self.state_changed()
+            return True
+        try:
+            if not request["sent"]:
+                # Recheck the actual signal immediately before writing, so a
+                # stale dropdown cannot change a newly selected source.
+                active=r.send("SLIQSTN")[3:].upper()
+                fields=r.send("IFAQSTN")[3:].split(",")
+                if mode_source(active,fields)!=request["source"] or request["mode"] not in compatible_modes(fields):
+                    if active!=self.status.get("active"):
+                        self.handle_push("SLI"+active,time.monotonic(),settings,self.store.snapshot()["inputs"])
+                    self.handle_push("IFA"+",".join(fields),time.monotonic(),settings,self.store.snapshot()["inputs"])
+                    return finish("Listening mode not applied: audio source changed")
+                with self.store.lock:
+                    if self.control_request is not request: return True
+                reply=r.send(request["command"])
+                request["sent"]=True
+                request["verify_until"]=time.monotonic()+3
+                request["next_verify"]=0
+                # eISCP may echo a shared or different LMD code. IFA is authoritative.
+                r.values.pop("IFA",None)
+                self.status["panel_audio"]=[]
+                self.state_changed()
+                if reply.startswith("LMD"):
+                    self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
+            if time.monotonic()<request["next_verify"]: return True
+            message=r.send("IFAQSTN")
+            fields=message[3:].split(",")
+            self.handle_push(message,time.monotonic(),settings,self.store.snapshot()["inputs"])
+            actual=reported_mode(fields)
+            if mode_source(self.status.get("active"),fields)!=request["source"]:
+                return finish("Listening mode not confirmed: audio source changed")
+            if actual==request["mode"]:
+                return finish("Listening mode confirmed: "+request["mode"],True)
+            if time.monotonic()>=request["verify_until"]:
+                return finish("Listening mode not confirmed: receiver reports "+(fields[4] if len(fields)>4 and fields[4] else "unknown"))
+            request["next_verify"]=time.monotonic()+0.2
+            return True
+        except ReceiverEventPending:
+            # The transport raises this only before transmitting a command.
+            # Once sent, resume verification without sending another LMD.
+            raise
+        except Exception as e:
+            return finish("Listening mode not confirmed: "+str(e))
 
     def schedule_event(self,now,*,fresh=True):
         self.event_due=now
@@ -608,6 +755,10 @@ class Manager:
         return bool(name and normal_display(display,name,settings["display_width"]))
 
     def handle_push(self,message,now,settings,inputs):
+        try: return self._handle_push(message,now,settings,inputs)
+        finally: self.state_changed()
+
+    def _handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
         if code=="SLI":
@@ -709,9 +860,11 @@ class Manager:
     def log(self,text):
         print(text,flush=True)
         with self.loglock: self.logbuf.append({"time":time.strftime("%Y-%m-%d %H:%M:%S"),"message":text})
+        self.state_changed()
     def note(self,text,operation="waiting"):
         self.status.update(message=text,operation=operation)
         if text!=self.last_status: self.log(text); self.last_status=text
+        else: self.state_changed()
     def discover(self,r,host):
         try:
             raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(raw[raw.index("<"):].replace("\x12\x13","DD"))
@@ -861,6 +1014,10 @@ class Manager:
         return True
 
     def poll(self,r=None):
+        try: return self._poll(r)
+        finally: self.state_changed()
+
+    def _poll(self,r=None):
         with self.store.lock:
             cfg=self.store.snapshot(); generation=self.control_generation
         settings=cfg["settings"]
@@ -1095,6 +1252,9 @@ class Manager:
                 # deadline. Drain queued frames before acting on audio so a
                 # busy-display event in the same burst takes precedence.
                 timeout=0.25 if self.event_due is None else max(0.001,min(0.25,self.event_due-time.monotonic()))
+                request=self.control_request
+                if request and request.get("sent"):
+                    timeout=max(0.001,min(0.25,request.get("next_verify",0)-time.monotonic()))
                 if transport.receive(timeout):
                     for _ in range(63):
                         if not transport.receive(0.001): break
@@ -1142,7 +1302,11 @@ class Manager:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
             status=copy.deepcopy(self.status)
             status["panel_indicators"]=panel_indicators(status)
-            status.pop("panel_audio",None)
+            audio=status.pop("panel_audio",[]) or []
+            source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None
+            status["mode_source"]=source
+            status["listening_modes"]=list(compatible_modes(audio)) if source else []
+            status["current_listening_mode"]=reported_mode(audio) if audio else (canonical_name(status["listening_mode"],"listening_modes") or status["listening_mode"])
             status["test_active"]=self.pending_test is not None or (self.preview is not None and self.preview["until"]>time.monotonic())
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
@@ -1177,6 +1341,7 @@ def handler(manager):
     # Only opaque random tokens are sent to clients; session state stays in memory.
     # The store lock serializes login, revocation, and authenticated mutations.
     sessions = {}
+    stream_slots=threading.BoundedSemaphore(24)
     class Handler(BaseHTTPRequestHandler):
         def session_token(self):
             try:
@@ -1215,6 +1380,37 @@ def handler(manager):
             return self.respond(303,b"","text/plain",{"Location":path})
         def unauthorized(self):
             return self.respond(401,{"error":"Sign in required"})
+        def stream_state(self):
+            if self.command=="HEAD":
+                return self.respond(200,b"","text/event-stream; charset=utf-8")
+            if not stream_slots.acquire(blocking=False):
+                return self.respond(503,{"error":"Too many live connections; retry"})
+            try:
+                self.connection.settimeout(5)
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control","no-cache, no-store, no-transform")
+                self.send_header("X-Accel-Buffering","no")
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.close_connection=True
+                previous=None; heartbeat=time.monotonic(); revision=-1
+                while True:
+                    if not self.signed_in():
+                        self.wfile.write(b"event: auth\ndata: {}\n\n");self.wfile.flush();return
+                    current=json.dumps(manager.snapshot(),separators=(",",":"))
+                    if current!=previous:
+                        self.wfile.write(("event: state\ndata: "+current+"\n\n").encode());self.wfile.flush()
+                        previous=current;heartbeat=time.monotonic()
+                    elif time.monotonic()-heartbeat>=10:
+                        self.wfile.write(b"event: ping\ndata: {}\n\n");self.wfile.flush();heartbeat=time.monotonic()
+                    # Changes wake the stream immediately. The bounded timeout
+                    # also checks session expiry and incidental local state.
+                    revision=manager.wait_for_state(revision,1)
+            except (OSError,ConnectionError): pass
+            finally: stream_slots.release()
+
         def do_GET(self):
             path=urlsplit(self.path).path
             public={"/style.css":("style.css","text/css"),"/login.js":("login.js","application/javascript")}
@@ -1226,6 +1422,7 @@ def handler(manager):
             if not self.signed_in():
                 return self.redirect("/login") if path=="/" else self.unauthorized()
             if path=="/api/state": return self.respond(200,manager.snapshot())
+            if path=="/api/events": return self.stream_state()
             if path=="/api/avatar":
                 with manager.store.lock: image=manager.store.profile["image"]
                 if image is None:return self.respond(404,{"error":"No profile picture"})
@@ -1270,7 +1467,7 @@ def handler(manager):
                     return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie(token,SESSION_SECONDS)})
                 with store.lock:
                     if path=="/api/logout":
-                        sessions.pop(self.session_token(),None)
+                        sessions.pop(self.session_token(),None);manager.state_changed()
                         return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()})
                     if not self.signed_in(): return self.unauthorized()
                     if path=="/api/auth":
@@ -1366,6 +1563,7 @@ def handler(manager):
                             manager.cancel_tests()
                             manager.actions.put_nowait(data)
                     else:return self.respond(404,{"error":"Not found"})
+                manager.state_changed()
                 return self.respond(200,{"ok":True})
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError): return
             except (ValueError,KeyError,TypeError,queue.Full) as e:return self.respond(400,{"error":str(e)})

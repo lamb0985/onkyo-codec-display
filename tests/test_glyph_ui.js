@@ -62,7 +62,7 @@ updateLogs(element);
 assert.equal(element.scrollTop,150,"unchanged logs must not touch scroll");
 `,context);
 console.log("PASS: nine-byte mapping UI and sticky log scrolling");
-const controlFn=source.slice(source.indexOf("function receiverControls("),source.indexOf("function render()"));
+const controlFn=source.slice(source.indexOf("function listeningModeOptions("),source.indexOf("function render()"));
 vm.runInContext(controlFn+
 'let controls=receiverControls({connected:true,power:"on",active:"10",control_inputs:{"10":"CinemaBox","2B":"NET"}},{host:"receiver"});'+
 'assert(controls.includes(\'id="power-on" class="primary" disabled\'));'+
@@ -127,3 +127,19 @@ assert(css.includes('margin:0 auto;align-self:flex-start'));
 assert(css.includes('grid-area:account'));
 assert(source.includes('canvas.width=canvas.height=96'));
 console.log("PASS: status indicator markup and account controls");
+
+vm.runInContext(`
+let modeControl=receiverControls({connected:true,power:"on",mode_source:["10","hdmi 1","pcm","48 khz","2.0 ch"],listening_modes:["Stereo","Dolby Surround"],current_listening_mode:"Stereo"},{host:"receiver"});
+assert(modeControl.includes('value="Stereo" selected>Stereo'));
+assert(modeControl.includes('value="Dolby Surround">Dolby Surround'));
+assert(!modeControl.includes('value="Dolby Atmos"'));
+assert(modeControl.indexOf('id="receiver-input"')<modeControl.indexOf('id="receiver-mode"'));
+let standbyControl=receiverControls({connected:true,power:"standby",listening_mode:"Direct"},{host:"receiver"});
+assert(standbyControl.includes('id="receiver-mode" data-source="null" disabled'));
+assert(standbyControl.includes('Direct (current)'));
+`,context);
+assert(source.includes('new EventSource("/api/events")'));
+assert(source.includes('if(!streamActive||Date.now()-lastStream>15000)refresh()'));
+assert(source.includes('if(document.activeElement===el)continue'));
+assert(source.includes('action:"listening-mode",value,source'));
+console.log("PASS: source-filtered mode dropdown, current selection, standby and live-update fallback");

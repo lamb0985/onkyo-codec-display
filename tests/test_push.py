@@ -27,7 +27,7 @@ class MockAVR:
         self.stop=threading.Event()
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-        self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
+        self.mode_accept=True; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
@@ -68,6 +68,12 @@ class MockAVR:
                         elif cmd in ("SLI10","SLI2B","SLI01"):
                             self.active=cmd[3:]; response=cmd
                         elif cmd=="IFAQSTN": response=self.audio
+                        elif cmd in ("LMD00","LMD01","LMD80","LMD82"):
+                            if self.mode_accept:
+                                fields=self.audio.split(",")
+                                fields[4]={"LMD00":"Stereo","LMD01":"Direct","LMD80":"Dolby Atmos" if "Atmos" in fields[1] else "Dolby Surround","LMD82":"DTS:X" if fields[1]=="DTS:X" else "DTS Neural:X"}[cmd]
+                                self.audio=",".join(fields)
+                            response=cmd
                         elif cmd=="FLDQSTN": response=self.display()
                         elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model><selectorlist><selector id="10" name="BD/DVD" value="1" zone="07"/><selector id="2B" name="NET" value="1" zone="07"/><selector id="80" name="Source" value="1" zone="06"/></selectorlist></response>' 
                         elif cmd=="sNMCQSTNSLCBL": response="sNMCSLCBLNM"+self.cable_name.ljust(13)
@@ -318,6 +324,43 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
                 self.assertTrue(s.settings["paused"])
                 self.assertEqual([c for c in avr.commands if c in ("PWR00","PWR01","SLI10","SLI2B")],["PWR01","SLI2B","SLI10","PWR00","PWR01"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_source_filtered_mode_control_and_confirmation(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            avr.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,7.1 ch,Dolby Atmos,5.1.4 ch,"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            def control(mode,source=None):
+                with s.lock:
+                    m.queue_control({"action":"listening-mode","value":mode,"source":source if source is not None else m.snapshot()["status"]["mode_source"]})
+            try:
+                self.assertTrue(wait_for(lambda: "Dolby Atmos" in m.snapshot()["status"]["listening_modes"]))
+                with self.assertRaises(ValueError):control("DTS Neural:X")
+                with self.assertRaises(ValueError):control("Stereo",["wrong"])
+                control("Stereo")
+                self.assertTrue(wait_for(lambda:not m.control_request and m.status["listening_mode"]=="Stereo"))
+                self.assertEqual(m.status["control_result"],"Listening mode confirmed: Stereo")
+                control("Dolby Atmos")
+                self.assertTrue(wait_for(lambda:not m.control_request and m.status["listening_mode"]=="Dolby Atmos"))
+                self.assertEqual(m.status["control_result"],"Listening mode confirmed: Dolby Atmos")
+                avr.mode_accept=False
+                control("Stereo")
+                self.assertTrue(wait_for(lambda:not m.control_request,timeout=6))
+                self.assertIn("not confirmed",m.status["control_result"])
+                self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
+                self.assertEqual(avr.commands.count("LMD00"),2)
+                # Audio changes without an unsolicited event. Preflight rejects
+                # the stale option before sending another listening mode command.
+                avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,Stereo,2.0 ch,"
+                control("Dolby Atmos")
+                self.assertTrue(wait_for(lambda:not m.control_request))
+                self.assertIn("audio source changed",m.status["control_result"])
+                self.assertEqual(avr.commands.count("LMD80"),1)
+                self.assertTrue(s.settings["paused"])
             finally:
                 stop.set();worker.join(3);avr.close()
 
