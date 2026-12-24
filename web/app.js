@@ -121,11 +121,37 @@ function bindDisplayTiming(form){
 function dashboardStats(s){
  return [["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]];
 }
+function dashboardFont(){
+ try{
+  const saved=localStorage.getItem("ocd-dashboard-font");
+  if(Object.prototype.hasOwnProperty.call(wirelessFonts,saved))return saved;
+ }catch{}
+ return "matrix";
+}
+function fontOptions(){
+ return Object.entries(wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join("");
+}
+function drawDashboardReadout(){
+ const canvas=$("#front-panel .vfd");
+ if(!canvas)return;
+ const text=$("#front-panel pre").textContent;
+ drawVfd(canvas,text,"",false,{font:$("#dashboard-font").value,wrap:false});
+}
+function updateDashboardPanel(s){
+ const front=$("#front-panel"),markup=panelMarkup(s);
+ if(front.dataset.markup===markup)return;
+ front.innerHTML=markup;
+ front.dataset.markup=markup;
+ const canvas=document.createElement("canvas");
+ canvas.className="vfd";
+ canvas.setAttribute("aria-hidden","true");
+ front.querySelector(".display-center").append(canvas);
+ drawDashboardReadout();
+}
 function updateDashboard(){
  const s=state.status,c=state.settings,front=$("#front-panel");
  if(!front){render();return}
- const panel=panelMarkup(s);
- if(front.dataset.markup!==panel){front.innerHTML=panel;front.dataset.markup=panel}
+ updateDashboardPanel(s);
  $("#receiver-message").textContent=s.message||"";
  document.querySelectorAll(".stats .stat strong").forEach((el,i)=>{el.textContent=displayText(dashboardStats(s)[i][1]||"—")});
  const template=document.createElement("template");template.innerHTML=receiverControls(s,c);
@@ -161,7 +187,7 @@ if(page==="wireless"){
  '<option value="codec">Full audio codec</option></select>'+
  '<p class="muted" id="wireless-description"></p>'+
  '<label for="wireless-font">Font</label><select id="wireless-font">'+
- Object.entries(wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join("")+'</select>'+
+ fontOptions()+'</select>'+
  '<label class="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
@@ -181,7 +207,7 @@ if(page==="wireless"){
  };
  choice.onchange();
 }
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><div id="front-panel">'+panelMarkup(s)+'</div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});$("#front-panel").dataset.markup=panelMarkup(s)}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Receiver display'+help("Receiver display","Shows reported front-panel text and indicators inferred from receiver status. Unreported indicators remain unlit.")+'</h2><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions()+'</select></label></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore pauses automatic renaming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and pauses automatic renaming until Resume.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and pauses automatic renaming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and pause automatic renaming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";
@@ -281,6 +307,7 @@ document.addEventListener("click",ev=>{
 });
 document.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&activeHelp){const b=activeHelp;closeHelp();b.focus()}});
 window.addEventListener("resize",closeHelp);
+window.addEventListener("resize",drawDashboardReadout);
 window.addEventListener("scroll",closeHelp,true);
 refresh(true);startLiveState();
 // EventSource reconnects itself. Poll only when streaming is unavailable or

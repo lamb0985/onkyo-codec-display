@@ -36,12 +36,20 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   readout.style.cssText="position:fixed;left:0;top:0;visibility:hidden;margin:0";
   d.querySelector("#wireless-panel").append(readout);
   check(canvas&&d.querySelector("pre").textContent==="DTS-HD Master Audio -32.0","Audio text");
-  check(d.querySelector('[aria-label="DTS active"]'),"Missing indicator");
+  check(d.querySelector('[aria-label="DTS active"] svg path'),"Missing DTS mark");
+  check(w.getComputedStyle(d.querySelector(".rz50")).backgroundColor==="rgb(0, 0, 0)","Wireless readout black");
   for(const [width,height] of [[320,568],[390,844],[568,320],[844,390],[1024,768],[1920,480]]){
    frame.width=width;frame.height=height;
    d.body.offsetWidth;w.dispatchEvent(new w.Event("resize"));
-   const a=box(".speaker-lamps"),b=box(".display-center"),c=box(".status-lamps");
-   check(width>height?a.right<=b.left&&b.right<=c.left:b.bottom<=a.top&&b.bottom<=c.top,"Panel overlap "+width);
+   const a=box('[data-indicator="HR"]'),b=box(".display-center"),row=box('[data-indicator="HDMI"]');
+   check(!d.querySelector(".net-cursors"),"Cursors outside NET");
+   check(a.right<=b.left&&row.bottom<=b.top,"Panel overlap "+width);
+   const indicators=[...d.querySelectorAll(".signal-lamps .indicator")];
+   check(indicators.length===22&&indicators.at(-1).textContent==="MUTE","Indicator order");
+   for(let i=1;i<indicators.length;i++){
+    const previous=indicators[i-1].getBoundingClientRect(),current=indicators[i].getBoundingClientRect();
+    check(previous.right<=current.left+1,"Indicator overlap "+width+" "+indicators[i].textContent);
+   }
    for(const element of d.querySelectorAll(".lamp,.signal-lamps,.vfd")){
     const r=element.getBoundingClientRect();
     check(r.left>=0&&r.top>=0&&r.right<=width+1&&r.bottom<=height+1,"Clipped "+element.textContent+" "+width);
@@ -58,6 +66,11 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    }
    for(const line of d.querySelectorAll(".signal-lamps"))check(line.scrollWidth<=line.clientWidth+1,"Indicator overflow "+width);
   }
+  const net=d.createElement("div");
+  net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET"]});
+  check(net.querySelectorAll(".net-cursors .lamp").length===4,"Missing NET cursors");
+  check(!net.querySelector(".net-cursors .lit"),"Invented NET navigation state");
+  check(net.querySelectorAll(".net-cursors rect").length===36,"Missing cursor segments");
   result.textContent="PASS: wireless display layout";
  }catch(error){result.textContent="FAIL: "+error.message}
 })();

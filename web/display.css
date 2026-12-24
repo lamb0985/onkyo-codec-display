@@ -2,22 +2,12 @@ html,body.wireless-screen{margin:0;overflow:hidden;background:#000;min-height:0;
 .wireless-screen [hidden]{display:none!important}
 #wireless-panel,#wireless-splash{position:fixed;inset:0;overflow:hidden}
 #wireless-panel{background:#000;padding:max(2vh,env(safe-area-inset-top)) max(2.6vw,env(safe-area-inset-right)) max(2vh,env(safe-area-inset-bottom)) max(2.6vw,env(safe-area-inset-left))}
-#wireless-panel .display{height:100%;width:100%;margin:0;padding:0;min-height:0;gap:2vw;border:0;border-radius:0;background:transparent;font-size:min(2.3vw,8vh);grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:1fr}
-#wireless-panel .lamp{font:600 1em/1.23 "Courier New",monospace}
-#wireless-panel .speaker-lamps{gap:.48em .4em}
-#wireless-panel .status-lamps{gap:.32em}
-#wireless-panel .signal-lamps{gap:.55em;flex-wrap:nowrap;margin:0 0 .45em}
-#wireless-panel .display-center{display:flex;flex-direction:column;justify-content:center;align-items:stretch;min-height:0;min-width:0;gap:0}
-#wireless-panel pre{display:block;margin:0;position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%);white-space:pre}
-#wireless-panel .vfd{display:block;width:100%;height:var(--readout-height,37vh);filter:drop-shadow(0 0 .32em #6af99d50);margin-top:min(3vh,2.5vw)}
-@media (max-aspect-ratio: 1/1){
- #wireless-panel .display{grid-template-columns:1fr 1fr;grid-template-rows:1.2fr 1fr;gap:3vh 4vw;font-size:min(4vw,3.6vh)}
- #wireless-panel .display-center{grid-column:1/-1;grid-row:1;align-self:end}
- #wireless-panel .speaker-lamps,#wireless-panel .status-lamps{align-self:start;margin-top:2vh}
- #wireless-panel .speaker-lamps{justify-self:start;gap:.8em .75em}
- #wireless-panel .status-lamps{justify-self:end;gap:.48em}
- #wireless-panel .vfd{height:var(--readout-height,31vh);margin-top:3vh}
-}
+#wireless-panel{display:grid;align-items:center;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#wireless-panel .rz50{width:100%;margin:0;border:0;background:#000}
+#wireless-panel .rz50.multiline{height:min(100%,calc(4vw + var(--lines) * 9vw));aspect-ratio:auto}
+#wireless-panel .multiline :is(.signal-lamps,.speaker-lamps,.net-cursors){position:absolute;inset:0 0 auto;height:11.744cqw}
+#wireless-panel .multiline :is(.speaker-lamps,.net-cursors){top:calc(50% - 5.1cqw)}
+#wireless-panel .multiline .display-center{top:3.6cqw;height:calc(100% - 4.2cqw)}
 #wireless-splash{display:grid;place-items:center;background:#000;isolation:isolate}
 #wireless-splash canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 .splash-brand{display:grid;justify-items:center;gap:.12em;line-height:1;font-size:min(21vw,36vh);animation:ocd-boot .5s ease-out both}

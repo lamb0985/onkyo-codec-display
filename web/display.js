@@ -51,7 +51,14 @@ function startDisplay(){
  let label="",level="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
  function draw(){
   if(!splash.hidden)splashWaves(splash.querySelector("canvas"));
-  if(!panel.hidden)drawVfd(panel.querySelector(".vfd"),label,level,innerWidth<=innerHeight,appearance);
+  if(!panel.hidden){
+   const portrait=innerWidth<=innerHeight;
+   const rows=vfdRows(label,level,portrait,appearance.wrap);
+   const face=panel.querySelector(".rz50");
+   face.classList.toggle("multiline",rows.length>1);
+   face.style.setProperty("--lines",rows.length);
+   drawVfd(panel.querySelector(".vfd"),label,level,portrait,appearance);
+  }
  }
  const receive=displayController((view,status)=>{
   const wasHidden=panel.hidden;

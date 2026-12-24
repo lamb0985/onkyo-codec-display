@@ -45,10 +45,10 @@ function drawTextRows(ctx,rows,w,h,font){
 function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true}={}){
  const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
- const d=Math.min(2,window.devicePixelRatio||1);
+ const d=Math.min(4,window.devicePixelRatio||1);
  canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
  const ctx=canvas.getContext("2d");
- ctx.scale(d,d);ctx.fillStyle="#a4edb3";
+ ctx.scale(canvas.width/w,canvas.height/h);ctx.fillStyle="#a4edb3";
  const rows=vfdRows(label,volume,portrait,wrap);
  if(font==="mono"||font==="sans")return drawTextRows(ctx,rows,w,h,font);
  const wide=Math.max(...rows.map(line=>Array.from(line).length));

@@ -30,14 +30,24 @@ frame.onload=async()=>{
   const panel=d.createElement("script");
   panel.src="panel.js";
   await new Promise((resolve,reject)=>{panel.onload=resolve;panel.onerror=reject;d.body.append(panel)});
+  const vfd=d.createElement("script");vfd.src="vfd.js";
+  await new Promise((resolve,reject)=>{vfd.onload=resolve;vfd.onerror=reject;d.body.append(vfd)});
   const script=d.createElement("script");
   script.src="app.js";
   await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;d.body.append(script)});
   const box=selector=>d.querySelector(selector).getBoundingClientRect();
+  const fontControl=d.querySelector("#dashboard-font");
+  check(fontControl.options.length===5,"Dashboard font menu");
+  check(w.getComputedStyle(d.querySelector("#front-panel .rz50")).backgroundColor==="rgb(0, 0, 0)","Dashboard black");
+  check(d.querySelector("#front-panel [data-indicator=DOLBY] svg path"),"Missing Dolby mark");
+  check(!d.querySelector("#front-panel .net-cursors"),"Cursors outside NET");
+  fontControl.value="sans";fontControl.dispatchEvent(new w.Event("change"));
+  check(w.localStorage.getItem("ocd-dashboard-font")==="sans","Dashboard font persistence");
+  check(d.querySelector("#front-panel .vfd").width>0,"Dashboard readout");
   const selector=d.querySelector("#receiver-input");
   check(selector.selectedOptions[0].textContent==="Volume","Lost original input name");
   for(const width of sizes){
-   frame.style.width=width+"px";
+   frame.style.width=width+"px";w.dispatchEvent(new w.Event("resize"));
    const display=box("#front-panel"),input=box("#receiver-input"),mode=box("#receiver-mode"),volume=box("#receiver-volume"),keys=box(".remote-keys");
    check(display.bottom<=keys.top && input.bottom<mode.top && mode.bottom<volume.top,"Stack at "+width);
    check(input.right<=keys.left && keys.right<=display.right,"Remote placement at "+width);
@@ -65,6 +75,7 @@ frame.onload=async()=>{
   d.querySelector('[data-page="dashboard"]').click();
   d.querySelector('[data-page="wireless"]').click();
   check(d.querySelector("#wireless-font").value==="round"&&!d.querySelector("#wireless-wrap").checked,"Wireless preferences");
+  check(w.localStorage.getItem("ocd-dashboard-font")==="sans","Wireless settings changed dashboard font");
   for(const width of sizes){
    frame.style.width=width+"px";
    check(box("#wireless-font").right<=width&&box("#wireless-wrap").width>=16,"Wireless layout "+width);

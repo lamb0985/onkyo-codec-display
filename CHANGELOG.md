@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.26: use scalable TX-RZ50 indicator artwork and pure black on the dashboard and Wireless Display. Show dot-matrix cursors only for NET. Choose a dashboard font independently of the wireless font. Render readouts at higher pixel densities.
+
 - 0.2.25: use pure black on the wireless display and startup splash. Add five font choices and a per-browser Word wrap toggle. Turn wrap off to scale the full readout to one line.
 
 - 0.2.24: add Wireless Display with a responsive dot-matrix readout, shared dashboard indicators, a black standby screen and a two-second power-on splash. Choose a front-panel mirror or the full codec or listening mode with volume per browser. The authenticated display stream is read-only and does not change input naming.

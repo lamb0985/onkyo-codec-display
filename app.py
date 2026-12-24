@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.25"
+VERSION = "0.2.26"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -357,6 +357,7 @@ def panel_indicators(status):
     """Derive a status preview only from observed main-zone data."""
     if not status.get("connected") or status.get("power")!="on": return []
     flags=[]
+    if status.get("active")=="2B": flags.append("NET")
     audio=status.get("panel_audio") or []
     if len(audio)>5:
         source,codec,_,_,mode,channels=audio[:6]
@@ -1490,7 +1491,7 @@ class Manager:
             carrier=raw.split("/",1)[1].strip()
             codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
         mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
-        result.update(connected=True, display=status.get("display",""),
+        result.update(connected=True, active=status.get("active"), display=status.get("display",""),
                       panel_indicators=panel_indicators(status), volume_db=volume_db(status),
                       codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
         return result
