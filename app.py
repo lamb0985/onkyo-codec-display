@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.21"
+VERSION = "0.2.22"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -17,6 +17,7 @@ DISPLAY_TYPE_SECONDS = 1
 MAX_DISPLAY_SECONDS = 300
 MODE_TRANSITION_SECONDS = 8
 MODE_VERIFY_INTERVAL = 0.2
+CONTROL_WAKE_INTERVAL = 0.05
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -494,13 +495,14 @@ class PushReceiver(Receiver):
     def __init__(self,host,port):
         super().__init__(host,port)
         self.sock=socket.create_connection((host,port),timeout=3)
+        if self.sock.family in (socket.AF_INET,socket.AF_INET6):
+            self.sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
         self.buffer=bytearray()
         self.events=deque()
         self.values={}
         self.names={}
         self.closed=False
         self.verifying_write=False
-        self.rename_target=None
 
     def close(self):
         self.closed=True
@@ -562,43 +564,43 @@ class PushReceiver(Receiver):
         return message is not None
 
     def rename(self,id,target):
+        target=valid_label(target)
         if self.events: raise ReceiverEventPending("Receiver activity arrived before rename")
         self.verifying_write=True
-        self.rename_target=(id,target)
-        try: super().rename(id,target)
-        finally: self.verifying_write=False; self.rename_target=None
+        try:
+            # The name query is the acknowledgement. Do not wait for an
+            # optional FLD echo, and never repeat a write on a stale readback.
+            self.transmit("sNMCSL"+SELECTORS[id][0]+"NM"+target)
+            deadline=time.monotonic()+1
+            while self.name(id).strip()!=target:
+                remaining=deadline-time.monotonic()
+                if remaining<=0: raise RuntimeError("Name write could not be verified")
+                time.sleep(min(0.05,remaining))
+        finally:
+            self.verifying_write=False
 
-    def send(self,command,expected=None,write=False):
+    def transmit(self,command):
         if self.closed: raise ConnectionError("Receiver session closed")
         if self.events and not self.verifying_write:
             raise ReceiverEventPending("Receiver activity arrived before query")
         payload=b"!1"+command.encode("utf-8")+b"\r"
         self.sock.settimeout(4)
         self.sock.sendall(struct.pack(">4sIIB3s",b"ISCP",16,len(payload),1,b"\0"*3)+payload)
-        deadline=time.monotonic()+(1 if write else 4)
+
+    def send(self,command,expected=None,write=False):
+        self.transmit(command)
+        if write: return
+        deadline=time.monotonic()+4
         prefix=expected or command[:3]
         while True:
             remaining=deadline-time.monotonic()
-            if remaining<=0:
-                if write: return
-                raise TimeoutError("Response timed out: "+command[:3])
+            if remaining<=0: raise TimeoutError("Response timed out: "+command[:3])
             message=self.read_message(remaining)
-            if message is None:
-                if write: return
-                raise TimeoutError("Response timed out: "+command[:3])
-            if not write and message.startswith(prefix):
+            if message is None: raise TimeoutError("Response timed out: "+command[:3])
+            if message.startswith(prefix):
                 self.remember(message)
                 return message
             self.remember(message,notify=True)
-            # An actual FLD echo of this active input's new name is evidence
-            # that the rename reached the receiver. Read the stored name back
-            # immediately rather than always sitting out the write timeout.
-            if write and self.rename_target and message.startswith("FLD"):
-                id,target=self.rename_target
-                if self.values.get("SLI")=="SLI"+id:
-                    try: display=bytes.fromhex(message[3:]).decode("utf-8","replace").strip()
-                    except ValueError: display=""
-                    if normal_display(display,target): return
 
 class Manager:
     def __init__(self,store):
@@ -758,21 +760,23 @@ class Manager:
                 with self.store.lock:
                     if self.control_request is not request: return True
                 self.start_mode_overlay(time.monotonic(),[request["mode"]])
-                reply=r.send(request["command"])
+                # LMD echoes are optional and cannot confirm a source-dependent
+                # mode. Let the receiver loop process IFA pushes immediately.
+                r.transmit(request["command"])
+                r.values.pop("IFA",None)
                 request["sent"]=True
                 request["verify_until"]=time.monotonic()+MODE_TRANSITION_SECONDS
-                request["next_verify"]=0
-                # eISCP may echo a shared or different LMD code. IFA is authoritative.
-                r.values.pop("IFA",None)
+                request["next_verify"]=time.monotonic()+CONTROL_WAKE_INTERVAL
                 self.state_changed()
-                if reply.startswith("LMD"):
-                    self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
-            if time.monotonic()<request["next_verify"]: return True
+                return True
             if self.status.get("active")!=request["source"][0]:
                 return finish("Listening mode not confirmed: audio source changed")
-            # Prefer the newest authoritative push; query only when missing.
-            message=r.observed("IFA") if r.values.get("IFA") and not request.get("queried") else r.send("IFAQSTN")
-            request["queried"]=True
+            pushed=r.values.get("IFA")
+            if not pushed and time.monotonic()<request["next_verify"]: return True
+            message=pushed or r.send("IFAQSTN")
+            # Consume only this observation. A later push may supersede it
+            # before the next timed verification, including without an echo.
+            r.values.pop("IFA",None)
             fields=message[3:].split(",")
             self.handle_push(message,time.monotonic(),settings,self.store.snapshot()["inputs"])
             actual=reported_mode(fields)
@@ -787,8 +791,10 @@ class Manager:
                     if active!=request["source"][0]:
                         self.handle_push("SLI"+active,time.monotonic(),settings,self.store.snapshot()["inputs"])
                         return finish("Listening mode not confirmed: audio source changed")
+                    r.values["IFA"]=message
                     return finish("Listening mode confirmed: "+request["mode"],True)
             if time.monotonic()>=request["verify_until"]:
+                if source: r.values["IFA"]=message
                 if not source:
                     self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="")
                 return finish("Listening mode not confirmed: receiver reports "+(fields[4] if source else "unknown"))
@@ -997,7 +1003,11 @@ class Manager:
             # cached FLD text must not be treated as the next menu state.
             try: cached=bytes.fromhex(r.values.get("FLD","")[3:]).decode("utf-8","replace").strip()
             except ValueError: cached=""
-            if not normal_display(cached,target,settings["display_width"]): r.values.pop("FLD",None)
+            if not normal_display(cached,target,settings["display_width"]):
+                r.values.pop("FLD",None)
+                # Some receivers update the name silently. Fetch the actual
+                # display once instead of leaving the previous text onscreen.
+                self.schedule_event(time.monotonic())
         self.reset_observation()
         self.log(f"Input {id}: {current!r} -> {target!r} (verified)"); return True
     def repair_glyph_names(self,r,settings,active,expected=None,generation=None):
@@ -1338,10 +1348,12 @@ class Manager:
                 # Wake on an incoming frame or the next genuinely required
                 # deadline. Drain queued frames before acting on audio so a
                 # busy-display event in the same burst takes precedence.
-                timeout=0.25 if self.event_due is None else max(0.001,min(0.25,self.event_due-time.monotonic()))
+                # A short local socket wait bounds dispatch latency without
+                # sending idle polling commands to the receiver.
+                timeout=CONTROL_WAKE_INTERVAL if self.event_due is None else max(0.001,min(CONTROL_WAKE_INTERVAL,self.event_due-time.monotonic()))
                 request=self.control_request
-                if request and request.get("sent"):
-                    timeout=max(0.001,min(0.25,request.get("next_verify",0)-time.monotonic()))
+                if request:
+                    timeout=max(0.001,min(CONTROL_WAKE_INTERVAL,request.get("next_verify",0)-time.monotonic()))
                 if self.overlay_due is not None:
                     timeout=min(timeout,max(0.001,self.overlay_due-time.monotonic()))
                 if transport.receive(timeout):
@@ -1406,13 +1418,8 @@ class Manager:
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
             status["control_pending"]=self.control_request is not None
-            # Volume was captured as an original name by some older installs.
-            # Do not alter stored restoration names; show the selector identity
-            # instead of this ambiguous front-panel status in the dashboard.
-            status["control_inputs"]={}
-            for id,label in self.control_inputs.items():
-                original=self.store.inputs.get(id,{}).get("original_name")
-                status["control_inputs"][id]=original if original and original.strip().casefold()!="volume" else label
+            status["pending_mode"]=(self.control_request or {}).get("mode")
+            status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
             profile=self.store.profile
             avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
             return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}

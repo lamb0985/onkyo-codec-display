@@ -62,7 +62,7 @@ updateLogs(element);
 assert.equal(element.scrollTop,150,"unchanged logs must not touch scroll");
 `,context);
 console.log("PASS: nine-byte mapping UI and sticky log scrolling");
-const controlFn=source.slice(source.indexOf("function listeningModeOptions("),source.indexOf("function render()"));
+const controlFn=source.slice(source.indexOf("let submittingMode="),source.indexOf("function render()"));
 vm.runInContext(controlFn+
 'let controls=receiverControls({connected:true,power:"on",active:"10",control_inputs:{"10":"CinemaBox","2B":"NET"}},{host:"receiver"});'+
 'assert(controls.includes(\'id="power-on" class="primary" disabled\'));'+
@@ -134,6 +134,21 @@ assert(modeControl.includes('value="Stereo" selected>Stereo'));
 assert(modeControl.includes('value="Dolby Surround">Dolby Surround'));
 assert(!modeControl.includes('value="Dolby Atmos"'));
 assert(modeControl.indexOf('id="receiver-input"')<modeControl.indexOf('id="receiver-mode"'));
+const pendingState={connected:true,power:"on",active:"10",control_inputs:{"10":"Volume"},control_pending:true,pending_mode:"Dolby Surround",mode_source:["10","hdmi 1","pcm","48 khz","2.0 ch"],listening_modes:["Stereo","Dolby Surround"],current_listening_mode:"Stereo",listening_mode:"Stereo",display:"Stereo   -32.0"};
+const pendingControls=receiverControls(pendingState,{host:"receiver"});
+assert(pendingControls.includes('value="10" selected>Volume'));
+assert(pendingControls.includes('value="Dolby Surround" selected>Dolby Surround'));
+assert(pendingControls.includes('Switching to Dolby Surround'));
+assert.equal(dashboardStats(pendingState)[2][1],"Volume");
+assert.equal(dashboardStats(pendingState)[1][1],"Stereo");
+assert(panelMarkup(pendingState).includes("Stereo   -32.0"));
+const initial={...pendingState,control_pending:false,pending_mode:null};
+submittingMode={value:"Dolby Surround",source:JSON.stringify(initial.mode_source)};
+assert(listeningModeOptions(initial).includes('value="Dolby Surround" selected>'));
+assert(listeningModeOptions({...initial,mode_source:["01"]}).includes('value="Stereo" selected>'));
+submittingMode=null;
+assert(listeningModeOptions(initial).includes('value="Stereo" selected>'));
+assert.equal(modeResult({...initial,control_result:"Listening mode not confirmed"}),"Listening mode not confirmed");
 let standbyControl=receiverControls({connected:true,power:"standby",listening_mode:"Direct"},{host:"receiver"});
 assert(standbyControl.includes('id="receiver-mode" data-source="null" disabled'));
 assert(standbyControl.includes('Direct (current)'));
@@ -143,3 +158,32 @@ assert(source.includes('if(!streamActive||Date.now()-lastStream>15000)refresh()'
 assert(source.includes('if(document.activeElement===el)continue'));
 assert(source.includes('action:"listening-mode",value,source'));
 console.log("PASS: source-filtered mode dropdown, current selection, standby and live-update fallback");
+
+vm.runInContext(`
+let sentModes=0,observations=[],finishPost;
+function updateDashboard(){
+  observations.push([listeningModeOptions(state.status),modeResult(state.status),panelMarkup(state.status)]);
+}
+function post(path,body){
+  sentModes++;
+  assert.equal(body.value,"Dolby Surround");
+  return new Promise(resolve=>{finishPost=resolve});
+}
+(async()=>{
+  state={status:initial,settings:{host:"receiver"}};
+  const target={value:"Dolby Surround",dataset:{source:JSON.stringify(initial.mode_source)},blur(){updateDashboard()}};
+  const sending=selectMode({target});
+  assert.equal(sentModes,1);
+  assert(observations[0][0].includes('value="Dolby Surround" selected'));
+  assert(observations[0][1].includes("Switching to"));
+  assert(observations[0][2].includes("Stereo   -32.0"));
+  state.status=pendingState;
+  finishPost(true);
+  await sending;
+  assert(observations.at(-1)[0].includes('value="Dolby Surround" selected'));
+  state.status={...initial,control_result:"Listening mode not confirmed"};
+  updateDashboard();
+  assert(observations.at(-1)[0].includes('value="Stereo" selected'));
+  assert.equal(observations.at(-1)[1],"Listening mode not confirmed");
+})()
+`,context).then(()=>console.log("PASS: immediate selection, blur, pending state and rollback on failure.")).catch(err=>{console.error(err);process.exitCode=1});

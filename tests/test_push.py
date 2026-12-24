@@ -27,7 +27,7 @@ class MockAVR:
         self.stop=threading.Event()
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-        self.mode_accept=True; self.mode_transition=False; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
+        self.mode_accept=True; self.mode_transition=False; self.echo_name=True; self.mode_push_only=False; self.stale_name_reads=0; self.prior_name=None; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
@@ -78,16 +78,23 @@ class MockAVR:
                                     self.menu="\x12\x13 DSur"
                                     self.push(self.display())
                                     self.push(self.audio)
-                            response=cmd
+                            if self.mode_push_only:
+                                self.push(self.audio)
+                            else: response=cmd
                         elif cmd=="FLDQSTN": response=self.display()
                         elif cmd=="NRIQSTN": response='NRI<response><model>TX-RZ50</model><selectorlist><selector id="10" name="BD/DVD" value="1" zone="07"/><selector id="2B" name="NET" value="1" zone="07"/><selector id="80" name="Source" value="1" zone="06"/></selectorlist></response>' 
                         elif cmd=="sNMCQSTNSLCBL": response="sNMCSLCBLNM"+self.cable_name.ljust(13)
-                        elif cmd.startswith("sNMCQSTNSL"): response="sNMCSLBD NM"+self.name.ljust(13)
+                        elif cmd.startswith("sNMCQSTNSL"):
+                            if self.stale_name_reads and self.prior_name:
+                                self.stale_name_reads-=1
+                                response="sNMCSLBD NM"+self.prior_name.ljust(13)
+                            else: response="sNMCSLBD NM"+self.name.ljust(13)
                         elif cmd.startswith("sNMCSLCBLNM"):
                             self.cable_name=cmd[len("sNMCSLCBLNM"):].strip(); response=self.display()
                         elif cmd.startswith("sNMCSLBD NM"):
+                            self.prior_name=self.name
                             self.name=cmd[len("sNMCSLBD NM"):].strip()
-                            response=self.display()
+                            if self.echo_name: response=self.display()
                         if response: self.push(response)
             except (ConnectionError,OSError): pass
             finally:
@@ -380,7 +387,7 @@ class TestPush(unittest.TestCase):
             try:
                 self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
                 before=m.snapshot()["status"]
-                self.assertEqual(before["control_inputs"]["10"],"BD/DVD")
+                self.assertEqual(before["control_inputs"]["10"],"Volume")
                 self.assertEqual(s.inputs["10"]["original_name"],"Volume")
                 with s.lock:m.queue_control({"action":"listening-mode","value":"Dolby Surround","source":before["mode_source"]})
                 self.assertTrue(wait_for(lambda:m.overlay_due is not None or avr.menu is not None))
@@ -392,6 +399,7 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(status["output_channels"],"5.1.4 ch")
                 self.assertIn("PCM",status["panel_indicators"])
                 self.assertTrue(status["control_pending"])
+                self.assertEqual(status["pending_mode"],"Dolby Surround")
                 self.assertFalse(m.menu_busy)
                 self.assertEqual(avr.name,"Action")
                 # Valid receiver feedback arrives before the physical overlay clears.
@@ -401,6 +409,7 @@ class TestPush(unittest.TestCase):
                 self.assertLess(time.monotonic()-started,1)
                 self.assertEqual(m.status["control_result"],"Listening mode confirmed: Dolby Surround")
                 self.assertEqual(m.snapshot()["status"]["current_listening_mode"],"Dolby Surround")
+                self.assertIsNone(m.snapshot()["status"]["pending_mode"])
                 self.assertEqual(avr.name,"Action","never rename over a native notification")
                 # A real menu entering during the notification stops all queries.
                 avr.menu="1.I/O Assign";avr.push(avr.display())
@@ -415,6 +424,37 @@ class TestPush(unittest.TestCase):
                 self.assertLess(time.monotonic()-started,.75)
                 self.assertEqual(avr.commands.count("LMD80"),1)
                 self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],["sNMCSLBD NMSurround"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_fast_mode_push_and_silent_name_write(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR();avr.name="Unplugged"
+            avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,Unplugged,5.1.4 ch,"
+            avr.mode_push_only=True;avr.echo_name=False;avr.stale_name_reads=1
+            store=Store(Path(td));store.settings.update(host="127.0.0.1",port=avr.port)
+            store.inputs["10"].update(original_name="Volume",current_name="Unplugged")
+            store.save("inputs.json",store.inputs)
+            m=Manager(store);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                before=m.snapshot()["status"]
+                self.assertEqual(before["control_inputs"]["10"],"Volume")
+                started=time.monotonic()
+                with store.lock:m.queue_control({"action":"listening-mode","value":"Dolby Surround","source":before["mode_source"]})
+                self.assertTrue(wait_for(lambda:m.status.get("control_result")=="Listening mode confirmed: Dolby Surround",timeout=.5))
+                self.assertTrue(wait_for(lambda:m.status["display"].startswith("Surround"),timeout=.5))
+                elapsed=time.monotonic()-started
+                self.assertLess(elapsed,.65,"no wait for optional LMD or FLD echoes")
+                self.assertEqual(avr.commands.count("LMD80"),1)
+                self.assertEqual(avr.commands.count("sNMCSLBD NMSurround"),1)
+                write=avr.commands.index("sNMCSLBD NMSurround")
+                self.assertEqual(avr.commands[write+1:write+3],["sNMCQSTNSLBD "]*2)
+                self.assertEqual(m.snapshot()["status"]["control_inputs"]["10"],"Volume")
+                self.assertEqual(Store(Path(td)).inputs["10"]["original_name"],"Volume")
+                self.assertEqual(store.inputs["10"]["last_applied_name"],"Surround")
+                print(f"Mode push to verified display, including one stale read: {elapsed*1000:.0f} ms")
             finally:
                 stop.set();worker.join(3);avr.close()
 

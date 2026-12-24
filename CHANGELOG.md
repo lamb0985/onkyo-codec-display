@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.22: restore saved custom input names in the dashboard and selector, including Volume. Keep a requested listening mode selected while awaiting confirmation. Process audio pushes without waiting for an LMD echo and verify renames immediately, including when the receiver omits a display echo.
+
 - 0.2.21: distinguish temporary listening-mode display notifications from setup menus; retain valid audio status during DSP transitions, confirm the actual mode after temporary incomplete IFA replies, and read back active-input renames immediately when the receiver echoes the new display. Preserve real menu safeguards and show the input selector identity when a legacy original name is Volume.
 
 - 0.2.20: add source-filtered listening mode controls beside Input, validate and confirm receiver commands, and stream live WebUI state via authenticated Server-Sent Events with a polling fallback. Preserve in-progress edits and focused dashboard selectors.
