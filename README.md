@@ -8,14 +8,14 @@ Automatically display the current **audio codec or listening mode** on your Onky
 
 ## Features
 
-- Live codec or listening-mode display with customizable nine-byte names.
-- Wireless Display for a phone, tablet or monitor. Mirror the dashboard or show a full codec or listening-mode name, with customizable fonts, colors and volume visibility.
-- Receiver-pushed updates, menu protection, and pause/resume.
-- Dashboard with live front-panel readback and a Main-zone remote beside the input selector, source-filtered listening mode selector and volume readout.
-- Remote keys for power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game. The receiver cycles through its own available modes. Zone 2 and Zone 3 are not enabled. Remote commands have been tested with a simulated receiver; hardware support can vary.
-- Per-input enable/disable, original-name backups, manual tests and restoration.
-- Separate listening-mode and audio-codec mappings, with bulk editing and tab-specific resets.
-- Optional timed display modes, configuration import/export, live logs and WebUI authentication.
+- Automatic physical front-panel codec or listening-mode display through eISCP input renaming.
+- Wireless Display for phones, tablets and monitors, with four display modes, full mapped names, customizable fonts and colors, and optional volume hiding.
+- Live receiver panel with codec, listening-mode and output-speaker indicators, native-style Dolby graphics and Pure Audio blackout.
+- Main-zone remote, input selection, source-filtered listening-mode selection, power and volume controls.
+- Receiver-pushed updates, automatic reconnection, menu protection and pause/resume.
+- Per-input enable/disable, original-name backups, temporary tests and restoration.
+- Independent codec and listening-mode mappings with three reset choices per tab.
+- Timed display options, configuration import/export, live logs with passive FLD capture, and session authentication.
 
 ## WebUI screenshots
 
@@ -100,12 +100,58 @@ See the [installation guide](docs/INSTALLATION.md) for full instructions, includ
 
 ## Using OCD
 
-- **Dashboard:** use **Font** above the receiver display to customize its appearance. The dashboard font stays local to each browser. Both displays use a black background and scalable TX-RZ50 indicators. Only active indicators appear. Direction indicators follow available receiver reports and remote interactions. MUTE flashes red and volume levels have a small dB suffix. Monitor receiver activity, pause/resume automation, change inputs, select a listening mode compatible with the detected audio source, or control power. Live state streams to the WebUI; polling is only a fallback. Speaker layout, headphones and AVR settings may further restrict the available modes. The input selector uses saved custom names. A pending mode selection stays visible separately from the receiver-reported mode and display. OCD verifies the actual resulting mode, retains the last valid status during bounded DSP reconfiguration, and reports rejected or unconfirmed requests. Temporary listening-mode notifications do not count as setup menus; automatic renaming still waits for the normal input display. IMAX is not directly selectable through OCD. Pure Audio blanks the simulated panel after three seconds of inactivity; remote controls remain available. Power On requires reachable network standby.
-- **Wireless Display:** select **Mirror Dashboard**, **Full listening mode** or **Full audio codec**, then open the display. Choose a font, including the Onkyo-style matrix, and customize text and indicator colors. Dolby glyphs use a pixel-style logo; red status indicators retain their color. Reset colors restores the original green. Turn off **Word wrap** to fit the entire readout on one line. The active display uses pure black. Mode, font, colors and wrap sync across all clients of the same OCD server. The latest change accepted by the server wins per setting. Settings persist in `/config/wireless.json` and are separate from receiver configuration exports. On upgrade, choose the shared settings once in the Web UI; old browser preferences and URL parameters do not override the server. Bookmark `/display` on your device. Tap to toggle native full screen where supported; use Back to return. Standby is black. A two-second OCD splash appears when the receiver powers on from standby. Temporary receiver messages take priority over the selected full name until the normal input display returns. The display is read-only and does not change automatic renaming. To monitor without automatic renames, use **Pause** on the dashboard. **Hide volume unless volume is changed** shows input and volume for three seconds after the last change in non-mirror modes. Mirror Dashboard follows the dashboard instead. Wi-Fi follows NDS network reports. If the receiver does not report Auto Standby, use the fallback in Settings only when Auto Standby is enabled.
-- **Input Management:** review saved original names, select enabled inputs and test or restore names. Verify originals if an older installation already renamed your inputs. Manual Restore pauses automation; Resume re-enables it.
-- **Audio Mappings:** edit aliases for listening modes and codecs, preview a name for 10 seconds, save individually or use Save All Changes. Each tab has **Reset to Default**, **Reset to Factory Name**, and **Reset to Listening Mode** or **Reset to Codec** (full first-column names). Resets affect only the selected tab; entries without a default or factory label retain their saved value. See the [default mappings](docs/AUDIO_MAPPINGS.md). Full names stay in the UI; physical input aliases are limited to nine ASCII bytes.
-- **Settings:** select **Display Type** (Listening mode or Audio codec), configure timed display and menu protection, manage authentication and import/export configuration.
-- **Live Logs:** filter, copy or download application logs.
+### Dashboard
+
+Monitor the receiver's live front-panel readback, codec, listening mode and output speakers. Choose a dashboard font independently of the wireless display. The Main-zone remote provides power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game shortcuts.
+
+The listening-mode selector is filtered by the detected source; receiver configuration may further restrict available modes. OCD confirms the resulting mode and reports unconfirmed requests. Power On requires reachable network standby. Zone 2 and Zone 3 are not controlled.
+
+Use **Pause** to suspend automatic renaming without disconnecting monitoring, and **Resume** to re-enable it when Wireless Display is disabled. Live WebUI updates use streaming with a polling fallback.
+
+### Wireless Display
+
+Enable **Enable wireless display** to suspend automatic input renaming and open the separate full-screen display at `/display`. Disable it to return to normal renaming, subject to the dashboard Pause setting.
+
+| Display mode | Readout |
+|---|---|
+| Mirror receiver display | Native front-panel line, including volume and temporary messages |
+| Full listening mode | Saved listening-mode mapping |
+| Full audio codec | Saved audio-codec mapping |
+| INFO – Input format | Incoming audio format and source channel count, like the receiver's INFO screen |
+
+Full views fall back to input and volume when audio information is unavailable. Speaker indicators represent output channels, not the incoming channel count.
+
+- Fonts: Dot matrix, Onkyo matrix, Block pixel, Studio mono and Clean sans.
+- Separate text and indicator colors, with Reset colors. Red indicators retain their status color.
+- Onkyo-style rectangular pixels, unslashed zero and matching pixel Dolby symbols.
+- Word wrap can be disabled to scale the readout onto one line.
+- **Hide volume unless volume is changed** shows input and volume for three seconds after a volume adjustment. Mirror mode always follows the receiver's line.
+- Settings sync across devices and persist in `/config/wireless.json`, separately from receiver configuration exports.
+- Tap the display to toggle full screen where supported. Standby is black, with a brief OCD splash on power-on.
+
+Both panels simulate Pure Audio blackout after three seconds of inactivity. Interaction temporarily wakes the panel without changing the selected listening mode. Wi-Fi and Auto Standby indicators depend on receiver reports; an optional Auto Standby fallback is available in Settings.
+
+### Input Management
+
+Review or edit saved original input names, enable or disable individual inputs, test names for 10 seconds, or restore originals. Verify saved originals if a previous installation already renamed inputs. Manual restoration pauses automatic renaming.
+
+### Audio Mappings
+
+Edit, add, test, delete or save custom labels. **Save All Changes** saves pending edits in both tabs. Each reset affects only the active tab:
+
+| Reset | Source for Custom Name |
+|---|---|
+| Reset to Default | OCD template names |
+| Reset to Factory Name | Known Onkyo factory names |
+| Reset to Listening Mode / Reset to Codec | Full names from the first column |
+
+Rows without a template or factory label retain their saved values. Full names are available in the wireless views; automatic physical aliases are limited to nine printable ASCII bytes. See the [default mappings](docs/AUDIO_MAPPINGS.md).
+
+### Settings and Live Logs
+
+Configure the receiver address and eISCP port, Display Type, timing, menu protection, Auto Standby fallback, authentication and configuration import/export.
+
+Filter, copy or download logs. **Capture FLD** records incoming display and audio frames for up to three minutes without sending commands.
 
 ### Display Type
 
@@ -139,14 +185,15 @@ Receiver settings and authentication saved in `/config` take precedence over ini
 
 **Skip login on local subnets** is opt-in. Enter comma-separated private IPv4 or unique-local IPv6 CIDRs. Each matching direct client has full access. Do not include gateway or reverse proxy addresses. Forwarded requests must authenticate. Clear the field to disable this exception.
 
-Default login: **admin / admin**. OCD opens a dedicated sign-in page and provides a top-right Logout button and customizable avatar. Uploaded profile pictures are stored separately in the persistent configuration directory and excluded from configuration exports. The display preview lights only indicators inferred from reported status; not all hardware icons are available over eISCP. Sessions expire after 12 hours, on logout, or when the container restarts. Changing authentication settings invalidates existing sessions. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
+Default login: **admin / admin**. OCD opens a dedicated sign-in page and provides a top-right Logout button and customizable avatar. Uploaded profile pictures are stored separately in the persistent configuration directory and excluded from configuration exports. Sessions expire after 12 hours, on logout, or when the container restarts. Changing authentication settings invalidates existing sessions. Change it immediately under Settings → WebUI authentication. Do not expose OCD directly to the internet; use a trusted LAN or HTTPS. Keep the persistent host configuration directory private and backed up, including saved original input names. Authentication credentials are stored separately and excluded from configuration exports.
 
 ## Compatibility and limitations
 
 - TX-RZ50 displays up to nine input-name bytes alongside volume. OCD uses ASCII for physical input aliases; native Dolby symbols are rendered graphically in the WebUI, not injected into receiver input names.
-- Pure Audio disables the physical display; OCD mirrors the blackout behavior without treating it as standby.
+- Pure Audio is not an automatic rename mapping. OCD suspends renaming and simulates its blackout while it is active.
 - OCD cannot reliably determine silent HDMI audio or detect whether content is actively playing. It does not automatically restore the input name on silence.
 - Menu protection defers writes when the receiver is displaying menus or other temporary information. Updates depend on receiver firmware and its pushed status events.
+- Not all hardware indicators are exposed over eISCP; some are inferred from receiver status. Remote command support varies by model.
 - HDMI on-screen overlays, long-term receiver configuration-write effects and other receiver models have not been verified.
 
 ## Documentation
