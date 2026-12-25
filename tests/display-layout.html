@@ -101,7 +101,29 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   const lamp=id=>d.querySelector('[data-indicator="'+id+'"]');
   check(w.getComputedStyle(lamp("DOLBY")).color==="rgb(255, 72, 72)","Dolby should stay red");
   for(const id of ["SURR","FL","HDMI"])check(w.getComputedStyle(lamp(id)).color==="rgb(255, 169, 34)","Indicator color "+id);
-  check(lamp("DOLBY").querySelectorAll("rect").length===44&&lamp("SURR").querySelectorAll("rect").length===44,"Mismatched Dolby badges");
+  check(lamp("DOLBY").querySelector("path")&&lamp("SURR").querySelector("path")&&
+    !lamp("DOLBY").querySelector("rect")&&!lamp("SURR").querySelector("rect"),"Status logos must be solid");
+  const dash=d.createElement("div");
+  dash.style.cssText="width:579px;position:absolute;top:0;left:0";
+  d.body.append(dash);
+  dash.innerHTML=w.panelMarkup(sample,{dashboard:true});
+  const face=dash.querySelector(".rz50").getBoundingClientRect();
+  const slots={HL:[13,71],SBR:[53,110],HDMI:[134,58],DOLBY:[197,58],
+   SURR:[287,58],"AUTO STBY":[496,58],MUTING:[551,58],CURSOR_UP:[552,81]};
+  for(const [id,[x,y]] of Object.entries(slots)){
+   const badge=dash.querySelector('[data-indicator="'+id+'"]');
+   const b=badge.getBoundingClientRect();
+   check(Math.abs((b.left-face.left)*579/face.width-x)<.1&&Math.abs((b.top-face.top)*68/face.height+58-y)<.1,"Diagram position: "+id);
+   check(badge.classList.contains("lit")===sample.panel_indicators.includes(id),"Incorrect illumination: "+id);
+  }
+  const auto=dash.querySelector('[data-indicator="AUTO STBY"]').getBoundingClientRect();
+  const area=dash.querySelector(".display-center").getBoundingClientRect();
+  check(Math.abs(auto.left+auto.width/2-area.left-area.width*418.5/439)<.5,"AUTO STBY must center over cell 14");
+  check(dash.querySelectorAll(".speaker-lamps .lamp").length===13,"Missing dim speaker positions");
+  check(!d.querySelector('[data-indicator="SBR"]'),"Dim indicators on wireless");
+  dash.innerHTML=w.panelMarkup({...sample,blackout:true},{dashboard:true});
+  check(!dash.querySelector(".lamp"),"Dim lamps in Pure Audio blackout");
+  dash.remove();
   const colored=d.querySelector(".vfd"),beforeColor=colored.toDataURL();
   push({text_color:"#ffffff"});
   check(colored.toDataURL()!==beforeColor,"Color-only change did not repaint");

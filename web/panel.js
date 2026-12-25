@@ -14,22 +14,22 @@ const rz50Strip=[
  ["HEADPHONES",15,58,15,11,"Headphones"],["Z2",33,58,20,11],["Z3",55,58,20,11],
  ["BLUETOOTH",75,58,8,11,"Bluetooth"],["WIFI",83,58,14,11,"Wi-Fi"],
  ["NET",97,58,18,11],["USB",115,58,19,11],["HDMI",134,58,22,11],["DIGITAL",156,58,32,11],
- ["DOLBY",197,58,13,11,"Dolby"],["DTS",210,58,20,11],
+ ["DOLBY",197,58,13,11,"Dolby"],["DTS",211,58,19,11],
  ["DSD",249,58,18,11],["PCM",267,58,20,11],
- ["SURR",288,58,29,11,"Dolby Surround"],["NEURAL:X",318,58,55,11,"DTS Neural:X"],
+ ["SURR",287,58,30,11,"Dolby Surround"],["NEURAL:X",318,58,55,11,"DTS Neural:X"],
  ["THX",373,58,23,11],["RDS",396,58,20,11],["TUNED",417,58,29,11],
- ["FM ST",446,58,24,11],["SLEEP",470,58,27,11],["AUTO STBY",497,58,45,11],
+ ["FM ST",446,58,24,11],["SLEEP",470,58,27,11],["AUTO STBY",496,58,45,11],
  ["MUTING",551,58,23,11,"MUTE"]
 ];
 const rz50Speakers=[
- ["HL",13,71,20,11],["AB",36,73,14,7],["HR",53,71,20,11],
- ["FL",13,83,20,13],["C",34,83,19,13],["FR",53,83,20,13],
- ["SL",13,97,20,13],["SW",34,97,19,13],["SR",53,97,20,13],
+ ["HL",13,71,20,12],["AB",36,72,14,9],["HR",53,71,20,12],
+ ["FL",13,84,20,12],["C",34,84,19,12],["FR",53,84,20,12],
+ ["SL",13,97,20,12],["SW",34,97,19,12],["SR",53,97,20,12],
  ["SBL",13,110,20,13],["SBR",53,110,20,13]
 ];
 const rz50Cursors=[
- ["CURSOR_LEFT",81,87,15,28,"Left cursor"],["CURSOR_RIGHT",539,87,14,28,"Right cursor"],
- ["CURSOR_UP",552,81,21,17,"Up cursor"],["CURSOR_DOWN",551,104,22,17,"Down cursor"]
+ ["CURSOR_LEFT",81,87,15,28,"Left cursor"],["CURSOR_RIGHT",539,87,15,28,"Right cursor"],
+ ["CURSOR_UP",552,81,21,18,"Up cursor"],["CURSOR_DOWN",552,103,21,18,"Down cursor"]
 ];
 // RZ50 panel artwork in the diagram's coordinate system. No raster enlargement.
 // Native FLD 12 13: two 5×7 cells, with only the inner corner pixels lit.
@@ -42,10 +42,8 @@ function dolbyPixels(draw){
   }
  });
 }
-let dolbyMark="";
-dolbyPixels((x,y)=>{
- dolbyMark+='<rect x="'+(x+.55)+'" y="'+(y*1.32+1)+'" width=".91" height="1.18"/>';
-});
+// The status lamps are solid double-D marks. Only the FLD uses the pixel pair.
+const dolbyMark='<path fill-rule="evenodd" d="M.4 1.3H12.6V9.7H.4Z M2 2.8V8.2C6.6 8.2 6.6 2.8 2 2.8Z M11 2.8V8.2C6.4 8.2 6.4 2.8 11 2.8Z"/>';
 const dtsMark='<path fill-rule="evenodd" d="M4.55 1.45Q4.55 .65 5.35 .65h2.25v2.92h1.48V2.26l3.18-1.25v2.56h1.11v.76h-1.11v2.35q0 1.05 1.1 1.05h1.24c1.5 0 .35-1.15-.26-1.8-1.13-1.22-.35-2.36 1.13-2.36h3.67v.78h-.82c-1.63 0-.08 1.28.48 1.88 1.15 1.21.21 2.4-.89 2.4h-6.24q-2.59 0-2.59-2.28V4.33H7.6v3.4q0 .9-.9.9H3.98C-1.02 8.63-.94 3.57 3.98 3.57h.57z M4.55 4.34c-2.25 0-2.25 3.43-.34 3.43q.34 0 .34-.33z"/>';
 const rz50Icons={
  HEADPHONES:'<path fill="none" stroke="currentColor" stroke-width="1.15" d="M1.8 8.9V6.6a5.7 5.7 0 0 1 11.4 0v2.3"/><rect x="1" y="6.4" width="2.1" height="3.9" rx=".65"/><rect x="11.9" y="6.4" width="2.1" height="3.9" rx=".65"/>',
@@ -57,8 +55,8 @@ const rz50Icons={
 function rz50Artwork(id,w,h,label){
  const word=(value,x,width,size=7.7)=>'<text x="'+x+'" y="'+(h/2+size*.35)+'" font-size="'+size+'" textLength="'+width+'" lengthAdjust="spacingAndGlyphs">'+value+'</text>';
  let face=rz50Icons[id];
- if(id==="SURR")face=dolbyMark+word("Surr",21,14,7.1);
- if(id==="NEURAL:X")face=dtsMark+word("Neural:X",37,32,7.3);
+ if(id==="SURR")face=dolbyMark+word("Surr",21,14,7.4);
+ if(id==="NEURAL:X")face=dtsMark+word("Neural:X",37.5,33,7.4);
  if(id.startsWith("CURSOR_")){
   const vertical=id==="CURSOR_UP"||id==="CURSOR_DOWN";
   const pattern=vertical?["00100","01110","11111"]:["001","011","111","011","001"];
@@ -74,7 +72,7 @@ function rz50Artwork(id,w,h,label){
   const boxed=rz50Speakers.some(([key])=>key===id)&&id!=="AB";
   const inverse=id==="Z2"||id==="Z3"||id==="RDS";
   const border='<rect x=".8" y=".8" width="'+(w-1.6)+'" height="'+(h-1.6)+'" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.05"/>';
-  const text=word(label,w/2,boxed||inverse?Math.min(w-4,label.length*5.2):w-1.6,boxed?7:7.65);
+  const text=word(label,w/2,boxed||inverse?Math.min(w-4,label.length*5.2):w-1.6,boxed?7.2:7.65);
   face=(boxed?border:"")+(inverse?'<rect x=".8" y="1" width="'+(w-1.6)+'" height="9"/><g class="knockout">'+text+'</g>':text);
  }
  return '<svg aria-hidden="true" viewBox="0 0 '+w+' '+h+'" fill="currentColor" text-anchor="middle">'+face+'</svg>';
@@ -86,23 +84,24 @@ function readoutUnit(text,level){
  if(level!=="Min" && level!=null && level!=="" && Number.isFinite(Number(level)) && text.endsWith(String(level)))return "dB";
  return /[+\-−]\d{1,2}\.\d$/.test(text)?"dB":"";
 }
-function panelMarkup(s){
+function panelMarkup(s,{dashboard=false}={}){
  if(s.blackout)return '<div class="display rz50 blackout"></div>';
  const online=s.connected&&s.power==="on";
  const active=new Set(online?(s.panel_indicators||[]):[]);
- const net=online&&rz50Cursors.some(([id])=>active.has(id));
+ const net=dashboard||rz50Cursors.some(([id])=>active.has(id));
  const lamp=([id,x,y,w,h,label=id])=>{
-  if(!active.has(id))return "";
-  const blink=id==="MUTING";
+  const lit=active.has(id);
+  if(!lit&&!dashboard)return "";
+  const blink=lit&&(id==="MUTING"||s.panel_blink?.includes(id));
   const top=y-58;
   const rect="left:"+100*x/579+"%;top:"+100*top/68+"%;width:"+100*w/579+"%;height:"+100*h/68+"%;";
-  return '<span class="indicator" style="'+rect+'"><span class="lamp lit'+(blink?' blink':'')+
-    '" aria-label="'+e((id==="MUTING"?"MUTING":label)+' active')+
+  return '<span class="indicator" style="'+rect+'"><span class="lamp'+(lit?' lit':'')+(blink?' blink':'')+
+    '" aria-label="'+e((id==="MUTING"?"MUTING":label)+(lit?' active':' inactive'))+
     '" role="img" data-indicator="'+id+'">'+rz50Artwork(id,w,h,label)+'</span></span>';
  };
  const speakers=rz50Speakers.map(slot=>{
   if(slot[0]!=="AB")return lamp(slot);
-  if(active.has("A")||active.has("B"))return lamp(["A",36,73,7,7])+lamp(["B",43,73,7,7]);
+  if(!active.has("AB"))return lamp(["A",36,72,7,9])+lamp(["B",43,72,7,9]);
   return lamp(slot);
  }).join("");
  const onlineText=s.connected&&s.power!=="standby";

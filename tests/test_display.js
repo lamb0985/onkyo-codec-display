@@ -4,6 +4,9 @@ context.localStorage.setItem=context.localStorage.set;
 context.localStorage.getItem=context.localStorage.get;
 for(const name of ["panel","vfd","display"])vm.runInContext(fs.readFileSync("web/"+name+".js","utf8"),context);
 vm.runInContext(`
+const auto=rz50Strip.find(([id])=>id==="AUTO STBY");
+assert.equal(auto[1]+auto[3]/2,100+13.5*31);
+assert.ok(auto[1]+auto[3]<rz50Strip.find(([id])=>id==="MUTING")[1]);
 assert.equal(wirelessDefaults.mode,"mirror");
 assert.equal(wirelessDefaults.font,"matrix");
 assert.equal(wirelessDefaults.wrap,true);
@@ -123,7 +126,24 @@ for(const [w,h] of [[168,180],[360,220],[360,120],[1400,210]]){
 const pixels=Array.from({length:7},()=>Array(12).fill("0"));
 dolbyPixels((x,y)=>pixels[y][x]="1");
 assert.deepEqual(pixels.map(row=>row.join("")),["111110011111","100110011001","100010010001","100010010001","100010010001","100110011001","111110011111"]);
-assert.equal((dolbyMark.match(/<rect /g)||[]).length,44);
+assert.match(dolbyMark,/<path fill-rule="evenodd"/);
+assert.ok(!dolbyMark.includes("<rect"));
+const fixedCells=(text,unit="")=>{
+ const dots=[],suffix=[];
+ const ctx={scale(){},fillRect(...r){dots.push(r)},fillText(...r){suffix.push(r)}};
+ drawVfd({clientWidth:439,clientHeight:46,getContext:()=>ctx},text,"",false,
+          {fixed:true,receiverStyle:true,native:true,unit});
+ return {dots,suffix};
+};
+const padded=fixedCells("    "+pair+" DSur   ").dots;
+const first=fixedCells(pair+" DD+     5.1").dots;
+assert.equal(padded[0][0]-first[0][0],4*31);
+assert.equal(first[22][0]-first[0][0],31);
+const volume=fixedCells("Volume   -32.0","dB");
+assert.deepEqual(volume.dots,fixedCells("Volume   -32.0").dots);
+assert.equal(volume.suffix[0][0],"dB");
+assert.ok(volume.suffix[0][1]>Math.max(...volume.dots.map(([x,y,w])=>x+w)));
+assert.deepEqual(fixedCells("D").dots,fixedCells("      D       ").dots.map(([x,y,w,h])=>[x+15.5,y,w,h]));
 for(const font of ["matrix","round"]){
  const points=[];
  const ctx={scale(){},fillRect(...r){points.push(r)}};

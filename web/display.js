@@ -104,11 +104,12 @@ function startDisplay(){
   if(!splash.hidden)splashWaves(splash.querySelector("canvas"));
   if(!panel.hidden){
    const portrait=innerWidth<=innerHeight;
-   const rows=vfdRows(label,level,portrait,appearance.wrap&&!native);
+   const fixed=appearance.mode==="mirror"||native;
+   const rows=vfdRows(label,level,portrait,appearance.wrap&&!fixed);
    const face=panel.querySelector(".rz50");
    face.classList.toggle("multiline",rows.length>1);
    face.style.setProperty("--lines",rows.length);
-   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native,receiverStyle:true});
+   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native,fixed,receiverStyle:true});
   }
  }
  let storage;
@@ -120,7 +121,7 @@ function startDisplay(){
   if(view==="splash"){draw();return}
   if(view!=="panel")return;
   const next=status.wireless||wirelessDefaults;
-  const changed=appearance.font!==next.font||appearance.wrap!==next.wrap||
+  const changed=appearance.mode!==next.mode||appearance.font!==next.font||appearance.wrap!==next.wrap||
     appearance.text_color!==next.text_color||appearance.indicator_color!==next.indicator_color;
   if(changed||wasHidden){
    panel.style.setProperty("--indicator-color",next.indicator_color||wirelessDefaults.indicator_color);

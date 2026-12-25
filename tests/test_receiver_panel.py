@@ -18,9 +18,18 @@ class ReceiverPanelTests(unittest.TestCase):
                 status = dict(connected=True, power="on", active="10",
                               panel_audio=["HDMI 1", codec, "48 kHz", "2.0 ch", mode, ""])
                 self.assertEqual(set(panel_indicators(status)), lights | ({"HDMI"} if lights else set()))
-        status.update(active="2B", muted=True, panel_audio=["NET", "PCM", "", "", "Stereo", "2.1 ch"])
+        status.update(active="2B", network_link="E", muted=True, panel_audio=["NET", "PCM", "", "", "Stereo", "2.1 ch"])
         self.assertEqual(set(panel_indicators(status)), {"NET", "PCM", "FL", "FR", "SW", "MUTING"})
         self.assertEqual(panel_indicators(dict(status, power="standby")), [])
+
+    def test_no_invented_output_or_codec(self):
+        status=dict(connected=True,power="on",active="10",panel_audio=["","","","7.1 ch","Dolby Atmos",""])
+        self.assertEqual(panel_indicators(status),[])
+        for layout in ("5.1.2 ch","5.1.4 ch"):
+            status["panel_audio"][5]=layout
+            self.assertCountEqual(panel_indicators(status),{"FL","C","FR","SL","SR","SW","HL","HR"})
+        status["panel_audio"][4:]=["IMAX DTS","5.1 ch"]
+        self.assertCountEqual(panel_indicators(status),{"FL","FR","C","SW"})
 
     def test_mirror_until_normal_display_returns(self):
         item = {"current_name": "Surround", "original_name": "DVD"}

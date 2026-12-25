@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.36"
+VERSION = "0.2.37"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -420,48 +420,108 @@ def auto_standby_report(root):
             if value in ("0","00","off","false","disabled"): return False
     return None
 
+# Optional eISCP reports: never turn a selector, local keypress or input
+# channel count into a speaker or connection report.
+PANEL_REPORTS = ("ZPW","PW3","SLP","SPL","NLT","NDS")
+
+def panel_report(status,code,value):
+    value=value.upper()
+    if code in ("ZPW","PW3"):
+        status[code]={"01":True,"00":False}.get(value)
+    elif code=="SLP":
+        status["sleep"]=bool(re.fullmatch(r"[0-9A-F]{2}",value) and 1<=int(value,16)<=90)
+    elif code=="SPL":
+        # The other SPL values describe speaker layouts, not A/B routing.
+        status["speaker_route"]=value if value in ("A","B","AB") else ""
+    elif code=="NDS":
+        link=value[:1]
+        status["wifi"]=link=="W"
+        status["network_link"]=link if link in ("E","W","-") else ""
+        status["usb_ports"]=value[1:3] if len(value)==3 else ""
+    elif code=="NLT":
+        # NET list title: service, UI, layer, cursor, number of items.
+        status["net_title"]=value[:12] if re.match(r"^[0-9A-F]{12}",value) else ""
+
+def network_lamps(status):
+    if status.get("active")!="2B": return [],[]
+    flags=[]; blink=[]
+    link=status.get("network_link")
+    if link in ("E","W","-"): flags.append("NET")
+    if link=="-": blink.append("NET")
+    title=status.get("net_title","")
+    service=title[:2]
+    if service in ("F0","F1"):
+        port=status.get("usb_ports","")[int(service[-1]):][:1]
+        if port in ("M","I","-"): flags.append("USB")
+        if port=="-": blink.append("USB")
+    if len(title)==12 and title[2]=="0" and int(title[8:12],16)>1:
+        flags.extend(("CURSOR_UP","CURSOR_DOWN"))
+    # FLD arrows are actual readback. OSD directional commands are not.
+    for symbol,direction in zip("←↑↓→",("LEFT","UP","DOWN","RIGHT")):
+        if symbol in status.get("display","") and "CURSOR_"+direction not in flags:
+            flags.append("CURSOR_"+direction)
+    return flags,blink
+
+def output_lamps(channels,mode):
+    # IFA field 6 is the output, never the source (field 4). The RZ50
+    # has one shared height pair, regardless of the number of heights.
+    match=re.fullmatch(r"([1-7])\.([01])(?:\.([24]))?(?:\s*ch)?",channels.strip(),re.I)
+    if not match: return []
+    bed,lfe,height=match.groups()
+    flags=[]
+    if bed=="1": flags.append("C")
+    else:
+        flags.extend(("FL","FR"))
+        if bed in ("3","5","6","7"): flags.append("C")
+        # IMAX DTS can redirect the 5.1 surrounds to the rear pair.
+        # The count alone cannot establish those positions.
+        if bed in ("4","5","6","7") and not (mode=="imaxdts" and bed=="5"):
+            flags.extend(("SL","SR"))
+        if bed=="7": flags.extend(("SBL","SBR"))
+    if lfe=="1": flags.append("SW")
+    if height: flags.extend(("HL","HR"))
+    return flags
+
 def panel_indicators(status,standby_fallback=False):
     """Derive a status preview only from observed main-zone data."""
     if not status.get("connected") or status.get("power")!="on": return []
     flags=[]
-    if status.get("active")=="2B": flags.append("NET")
+    flags.extend(network_lamps(status)[0])
+    if status.get("ZPW") is True: flags.append("Z2")
+    if status.get("PW3") is True: flags.append("Z3")
+    if status.get("sleep") is True: flags.append("SLEEP")
+    if status.get("speaker_route") in ("A","B","AB"): flags.append(status["speaker_route"])
     if status.get("wifi") is True: flags.append("WIFI")
     standby=status.get("auto_standby")
     if standby is True or (standby is None and standby_fallback): flags.append("AUTO STBY")
     audio=status.get("panel_audio") or []
+    m=normalize(reported_mode(audio))
+    # A known HDMI video signal is independent of audio codec availability.
+    video=status.get("video_input","")
+    if video and status.get("active") not in ("2B","2E","26"):
+        flags.append("HDMI")
     if len(audio)>=2:
         source,codec=audio[:2]
         c=normalize(canonical_name(codec,"audio_codecs") or codec)
-        m=normalize(reported_mode(audio))
         # A listening mode can upmix a different source (e.g. PCM + Dolby Surround).
         # A missing input codec must not hide a reported decoder or layout.
         if c and c not in ("na","none","unknown"):
-            if source.upper().startswith("HDMI"): flags.append("HDMI")
-            elif any(x in source.lower() for x in ("optical","coaxial","digital")): flags.append("DIGITAL")
+            if status.get("active") not in ("2B","2E","26"):
+                if source.upper().startswith("HDMI") and "HDMI" not in flags: flags.append("HDMI")
+                elif any(x in source.lower() for x in ("optical","coaxial","digital")): flags.append("DIGITAL")
             if c.startswith(("dolby","atmos","truehd","dd","ac3","eac3","dthd")): flags.append("DOLBY")
             elif c.startswith(("dts","imaxdts")): flags.append("DTS")
             elif c.startswith("dsd"): flags.append("DSD")
             elif c.endswith("pcm"): flags.append("PCM")
-        elif m=="dolbyatmos": flags.append("DOLBY")
-        elif m in ("dtsx","imaxdtsx"): flags.append("DTS")
         if (m.startswith(("dolbysurround","dolbyaudiosurr","dsur","dsthx","surr")) or
                 (c=="dolbydigitalplus" and m in ("gameaction","gamerock","gamerpg","gamesports"))):
             flags.append("SURR")
         if "neuralx" in m or m.startswith(("nxthx","imaxnx")):
             flags.append("NEURAL:X")
         if "thx" in m: flags.append("THX")
-    channels=status.get("output_channels",audio[5] if len(audio)>5 else "")
-    if channels:
-        match=re.fullmatch(r"(1|2|3|4|5|7)\.([01])(?:\.([24]))?(?:\s*ch)?",channels.strip(),re.I)
-        if match:
-            bed,lfe,height=match.groups()
-            flags.extend({"1":["C"],"2":["FL","FR"],"3":["FL","C","FR"],"4":["FL","FR","SL","SR"],"5":["FL","C","FR","SL","SR"],"7":["FL","C","FR","SL","SR","SBL","SBR"]}[bed])
-            if lfe=="1":flags.append("SW")
-            if height:flags.extend(("HL","HR"))
+    channels=audio[5] if len(audio)>5 else status.get("output_channels","")
+    flags.extend(output_lamps(channels,m))
     if status.get("muted") is True:flags.append("MUTING")
-    for symbol,direction in zip("←↑↓→",("LEFT","UP","DOWN","RIGHT")):
-        if symbol in status.get("display","") or status.get("cursor")==direction:
-            flags.append("CURSOR_"+direction)
     return flags
 
 WIRELESS_DEFAULTS={"enabled":False,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
@@ -725,7 +785,7 @@ class PushReceiver(Receiver):
                 if message.startswith(prefix): self.names[id]=message[len(prefix):]; break
             return
         # Name and discovery replies are not spontaneous audio/display events.
-        if key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR","NDS"): return
+        if key not in PANEL_REPORTS and key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR"): return
         changed=self.values.get(key)!=message
         if changed and key in ("SLI","LMD","IFV"): self.values.pop("IFA",None)
         self.values[key]=message
@@ -802,13 +862,17 @@ class Manager:
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
         self.mode_overlay_until=0; self.mode_overlay_modes=set()
         self.overlay_due=None
-        self.blank_due=None; self.blank_retries=0; self.cursor_due=None
+        self.blank_due=None; self.blank_retries=0
         self.audio_retries=0; self.notice_until=0; self.volume_notice_until=0
-        self.wireless_audio_due=None; self.wireless_audio_retries=0
+        self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
         self.state_condition=threading.Condition(); self.state_revision=0
         self.capture_until=0
         self.reconnect_display=None
         self.pure_until=None; self.pure_message=""; self.pure_raw=""
+    def reset_panel_reports(self):
+        for key in ("ZPW","PW3","sleep","speaker_route","network_link","usb_ports","net_title","video_input"):
+            self.status.pop(key,None)
+
     def state_changed(self):
         with self.state_condition:
             self.state_revision+=1
@@ -849,7 +913,7 @@ class Manager:
                 # Invalidate in-flight automatic writes without changing manual Pause.
                 self.control_generation+=1
                 self.original_transition=self.brief_display=self.brief_seen=None
-                self.wireless_audio_due=None; self.wireless_audio_retries=0
+                self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
                 self.reset_observation()
                 self.state_changed()
             return updated
@@ -956,7 +1020,6 @@ class Manager:
                 raise
             self.control_request=None
             self.wake_pure(time.monotonic())
-            if command.startswith("OSD"): self.show_cursor(command[3:],time.monotonic())
             if command.startswith("LMD"):
                 # The receiver chooses the next compatible mode, not OCD.
                 self.start_mode_overlay(time.monotonic(),compatible_modes(self.status.get("panel_audio") or []))
@@ -964,11 +1027,6 @@ class Manager:
                 if not self.menu_busy: self.schedule_event(time.monotonic())
             self.log("Remote key sent: "+command)
             return True
-
-    def show_cursor(self,value,now):
-        # Only a direction reported by the AVR or a transmitted WebUI key.
-        self.status["cursor"]=value if value in ("LEFT","RIGHT","UP","DOWN") else None
-        self.cursor_due=now+1 if self.status["cursor"] else None
 
     def clear_mode_overlay(self):
         self.mode_overlay_until=0; self.mode_overlay_modes=set(); self.overlay_due=None; self.notice_until=0; self.volume_notice_until=0
@@ -1122,17 +1180,17 @@ class Manager:
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
         if code in ("OSD","DIF"): self.wake_pure(now)
-        if code=="OSD": self.show_cursor(value,now)
         if code in ("SLI","PWR"):
             self.wireless_audio_due=None; self.wireless_audio_retries=0
-        if code=="NDS":
-            self.status["wifi"]=value[:1].upper()=="W"
+        if code in PANEL_REPORTS:
+            panel_report(self.status,code,value)
             return
         if code=="SLI":
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             if self.status.get("active")!=value.upper():
                 self.brief_seen=None; self.clear_mode_overlay()
-                self.show_cursor("",now)
+                self.status.pop("net_title",None)
+                self.status.pop("video_input",None)
                 self.blank_due=None; self.blank_retries=0
                 self.status.update(display="",display_hex="")
                 self.audio_retries=0
@@ -1144,6 +1202,10 @@ class Manager:
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
+        elif code=="IFV":
+            video=value.split(",")
+            self.status["video_input"]=video[0] if (len(video)>1 and video[0].upper().startswith("HDMI")
+                and normalize(video[1]) not in ("","na","none","unknown","nosignal")) else ""
         elif code=="IFA":
             fields=value.split(",")
             if usable_audio(fields): self.audio_retries=0
@@ -1151,8 +1213,9 @@ class Manager:
                 # A new signal can follow a long blank interval.
                 self.blank_retries=0; self.track_display("",now)
             if self.store.wireless["enabled"]:
+                self.mode_readback=False
                 if usable_audio(fields) or (len(fields)>4 and pure_audio(fields[4])):
-                    self.wireless_audio_due=None; self.wireless_audio_retries=0
+                    self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
                 elif self.wireless_audio_retries<2 and self.wireless_audio_due is None:
                     self.wireless_audio_due=now+MODE_VERIFY_INTERVAL
             elif not usable_audio(fields) and now<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
@@ -1202,7 +1265,7 @@ class Manager:
             if self.power_off: self.reconnect_display=None
             if self.power_off:
                 self.network_queried=False; self.transport_discovered=False
-                self.show_cursor("",now)
+                self.reset_panel_reports()
                 self.blank_due=None; self.blank_retries=0
                 self.pure_until=None
                 self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None)
@@ -1218,7 +1281,7 @@ class Manager:
                 self.menu_busy=False
                 self.status["active"]=None
                 if self.transport:
-                    for key in ("FLD","SLI","IFA","LMD","NDS","MVL"): self.transport.values.pop(key,None)
+                    for key in ("FLD","SLI","IFA","LMD","MVL",*PANEL_REPORTS): self.transport.values.pop(key,None)
         elif code=="MVL":
             previous=self.status.get("volume","")
             if re.fullmatch(r"[0-9A-Fa-f]{2}",value) and re.fullmatch(r"[0-9A-Fa-f]{2}",previous) and value.upper()!=previous.upper():
@@ -1238,6 +1301,9 @@ class Manager:
         if code=="LMD" and self.store.wireless["enabled"]:
             self.wireless_audio_retries=0
             self.wireless_audio_due=now+MODE_VERIFY_INTERVAL if value not in ("11","N/A") else None
+            # A mode notification alone carries no speaker information.
+            # Allow one readback on a normal display if no IFA accompanies it.
+            self.mode_readback=self.wireless_audio_due is not None
         if code=="LMD" and value!="11":
             # LMD is a notification, not a complete IFA report. Preserve
             # indicators and metadata until a new valid report arrives.
@@ -1245,7 +1311,7 @@ class Manager:
             if modes:
                 if pure_audio(self.status.get("listening_mode","")):
                     self.pure_until=None
-                    self.status.update(listening_mode="",display="",display_hex="",panel_audio=[])
+                    self.status.update(listening_mode="",display="",display_hex="",panel_audio=[],output_channels="",audio_format="")
                     if self.transport: self.transport.values.pop("FLD",None)
                 self.start_mode_overlay(now,modes)
                 if self.menu_busy and self.classify_mode_overlay(self.status["display"],now): return
@@ -1757,7 +1823,7 @@ class Manager:
                     connected_at=time.monotonic()
                     address=wanted; self.status["connected"]=True
                     self.network_queried=False; self.transport_discovered=False
-                    self.blank_due=None; self.blank_retries=0; self.show_cursor("",now); self.audio_retries=0
+                    self.blank_due=None; self.blank_retries=0; self.reset_panel_reports(); self.audio_retries=0
                     self.wireless_audio_due=None; self.wireless_audio_retries=0
                     self.pure_until=None
                     self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
@@ -1784,7 +1850,7 @@ class Manager:
                 request=self.control_request
                 if request:
                     timeout=max(0.001,min(CONTROL_WAKE_INTERVAL,request.get("next_verify",0)-time.monotonic()))
-                for due in (self.overlay_due,self.blank_due,self.cursor_due,self.wireless_audio_due,self.pure_until):
+                for due in (self.overlay_due,self.blank_due,self.wireless_audio_due,self.pure_until):
                     if due is not None: timeout=min(timeout,max(0.001,due-time.monotonic()))
                 if transport.receive(timeout):
                     for _ in range(63):
@@ -1799,8 +1865,6 @@ class Manager:
                     if self.process_control(transport,settings): continue
                 if self.pure_until is not None and now>=self.pure_until:
                     self.pure_until=None; self.state_changed()
-                if self.cursor_due is not None and now>=self.cursor_due:
-                    self.show_cursor("",now); self.state_changed()
                 if self.blank_due is not None and now>=self.blank_due and not self.power_off:
                     if pure_audio(self.status.get("listening_mode","")):
                         self.blank_due=None
@@ -1811,8 +1875,12 @@ class Manager:
                     continue
                 if self.wireless_audio_due is not None and now>=self.wireless_audio_due:
                     self.wireless_audio_due=None
-                    # Read-only recovery during signal loss; never bypass a real menu.
-                    if self.store.wireless["enabled"] and not self.power_off and not self.status.get("display") and not pure_audio(self.status.get("listening_mode","")):
+                    # One mode readback, or bounded recovery for a blank display.
+                    # Keep the existing bounded blank recovery; never probe menu text.
+                    display=self.status.get("display","")
+                    normal=self.mode_readback and self.pushed_display_normal(display,settings,self.store.snapshot()["inputs"])
+                    self.mode_readback=False
+                    if (self.store.wireless["enabled"] and not self.power_off and (not display or (normal and not self.menu_busy)) and not pure_audio(self.status.get("listening_mode",""))):
                         self.wireless_audio_retries+=1
                         reply=transport.send("IFAQSTN")
                         self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
@@ -1831,6 +1899,10 @@ class Manager:
                 if not self.power_off and not self.network_queried and not self.menu_busy and not manual:
                     # One non-blocking query per wake; subsequent changes arrive as pushes.
                     if "NDS" not in transport.values: transport.transmit("NDSQSTN")
+                    # Optional status is non-blocking: unsupported models
+                    # may not answer. No retries or additional idle traffic.
+                    for code in ("ZPW","PW3","SLP"):
+                        if code not in transport.values: transport.transmit(code+"QSTN")
                     # Establish a baseline so the first volume adjustment also triggers.
                     if "MVL" not in transport.values: transport.transmit("MVLQSTN")
                     self.network_queried=True
@@ -1873,13 +1945,14 @@ class Manager:
         status=copy.deepcopy(self.status)
         status["volume_db"]=volume_db(status)
         status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
+        status["panel_blink"]=network_lamps(status)[1] if status["power"]=="on" else []
         status["pure_audio"]=pure_audio(status.get("listening_mode",""))
         status["blackout"]=status["pure_audio"] and (self.pure_until is None or time.monotonic()>=self.pure_until)
         if status["pure_audio"]:
             status["mirror_message"]=True
             status["display"]="" if status["blackout"] else self.pure_message or "Pure Audio"
             if status["blackout"]:
-                status["panel_indicators"]=[]; status["cursor"]=""
+                status["panel_indicators"]=[]; status["panel_blink"]=[]
             elif self.pure_raw:
                 status["native_display"]=decode_display(self.pure_raw,native=True)
             return status
@@ -1948,7 +2021,7 @@ class Manager:
             level=status["volume_db"]
             result["fallback"]=original+(" "+level if level else "")
         result.update(connected=True, active=status.get("active"), display=status.get("display",""),
-                      panel_indicators=status["panel_indicators"], volume_db=status["volume_db"],
+                      panel_indicators=status["panel_indicators"], panel_blink=status["panel_blink"], volume_db=status["volume_db"],
                       mirror_message=mirror, codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
         return result
 

@@ -45,15 +45,17 @@ frame.onload=async()=>{
   check(fontControl.options.length===5,"Dashboard font menu");
   check(w.getComputedStyle(d.querySelector("#front-panel .rz50")).backgroundColor==="rgb(0, 0, 0)","Dashboard black");
   const dolby=d.querySelector("#front-panel [data-indicator=DOLBY]");
-  check(dolby.querySelectorAll("svg rect").length===44&&
-        w.getComputedStyle(dolby.querySelector("rect")).fill==="rgb(255, 72, 72)","Red Dolby matrix");
-  check(!d.querySelector("#front-panel .net-cursors"),"Cursors outside NET");
-  check(!d.querySelector("#front-panel [data-indicator=DTS]"),"Inactive logo");
+  check(dolby.classList.contains("lit")&&!dolby.querySelector("rect")&&
+        w.getComputedStyle(dolby.querySelector("path")).fill==="rgb(255, 72, 72)","Solid red Dolby mark");
+  const inactive=d.querySelectorAll("#front-panel .net-cursors .lamp,#front-panel [data-indicator=DTS]");
+  check(inactive.length===5&&[...inactive].every(lamp=>!lamp.classList.contains("lit")&&
+        w.getComputedStyle(lamp).color==="rgb(80, 101, 90)"),"Inactive cursors and DTS should be dim");
   const mute=d.querySelector("#front-panel [data-indicator=MUTING]");
   check(w.getComputedStyle(mute).color==="rgb(255, 72, 72)"&&mute.classList.contains("blink"),"Red MUTE");
   const surround=d.querySelector("#front-panel [data-indicator=SURR]");
-  check(surround.querySelectorAll("svg rect").length===44&&w.getComputedStyle(surround.querySelector("rect")).fill==="rgb(164, 237, 179)"&&
-        w.getComputedStyle(surround.querySelector("text")).fill==="rgb(164, 237, 179)","Surr colors");
+  check(surround.classList.contains("lit")&&!surround.querySelector("rect")&&
+        w.getComputedStyle(surround.querySelector("path")).fill==="rgb(164, 237, 179)"&&
+        w.getComputedStyle(surround.querySelector("text")).fill==="rgb(164, 237, 179)","Solid Surr colors");
   check(d.querySelector("#front-panel pre").dataset.unit==="dB","Dashboard unit");
   fontControl.value="sans";fontControl.dispatchEvent(new w.Event("change"));
   check(w.localStorage.getItem("ocd-dashboard-font")==="sans","Dashboard font persistence");

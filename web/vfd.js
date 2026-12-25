@@ -57,39 +57,44 @@ function drawTextRows(ctx,rows,w,h,font,unit){
 
 // Two cell advances, with the same outer margins as two adjacent letters.
 // Match the panel's double-D proportions without relying on a system glyph.
-function drawDolbyPair(ctx,x,y,pitch,dy=pitch,lean=0){
- const dx=11*pitch/12;
+function drawDolbyPair(ctx,x,y,pitch,dy=pitch,lean=0,dx=11*pitch/12){
  dolbyPixels((col,row)=>{
   ctx.fillRect(x+(col+.06)*dx+(3-row)*lean,y+(row+.06)*dy,.88*dx,.88*dy);
  });
 }
 
-function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false,receiverStyle=false,text_color="#a4edb3"}={}){
- const w=canvas.clientWidth,h=canvas.clientHeight;
- if(!w||!h)return;
+function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false,fixed=false,receiverStyle=false,text_color="#a4edb3"}={}){
+ const width=canvas.clientWidth,h=canvas.clientHeight;
+ if(!width||!h)return;
  const d=Math.min(4,window.devicePixelRatio||1);
- canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+ canvas.width=Math.round(width*d);canvas.height=Math.round(h*d);
  const ctx=canvas.getContext("2d");
- ctx.scale(canvas.width/w,canvas.height/h);ctx.fillStyle=text_color;
+ ctx.scale(canvas.width/width,canvas.height/h);ctx.fillStyle=text_color;
  native=native||label.includes(dolbyPair);
- const rows=vfdRows(label,volume,portrait,wrap&&!native);
+ const rows=vfdRows(label,volume,portrait,wrap&&!native&&!fixed);
+ // The diagram has 14 equally spaced 5-column cells. The native FLD
+ // includes its own padding; never re-center or trim a captured line.
+ fixed=fixed&&rows.length===1&&Array.from(rows[0]).length<=14;
+ // The 439-unit canvas includes a 5-unit gutter for the dB annunciator.
+ const w=fixed?width*434/439:width;
  const plain=font==="mono"||font==="sans";
- if(plain&&!native)return drawTextRows(ctx,rows,w,h,font,unit);
- const onkyo=receiverStyle&&(font==="matrix"||font==="round");
+ if(plain&&!native&&!fixed)return drawTextRows(ctx,rows,w,h,font,unit);
+ const onkyo=receiverStyle&&(font==="matrix"||(!fixed&&font==="round"));
  const height=onkyo?1.27:1,extra=onkyo?3.2:6;
  const widths=rows.map(line=>Array.from(line).length*6-1);
  const wide=Math.max(1,...widths.slice(0,-1),widths.at(-1)+(unit?extra:0));
- const pitch=Math.min(w/(wide+(onkyo?1.3:0)),h/((rows.length*10-2)*height));
- const dy=pitch*height,lean=onkyo?dy*Math.tan(7*Math.PI/180):0;
+ const pitch=fixed?w/98:Math.min(w/(wide+(onkyo?1.3:0)),h/((rows.length*10-2)*height));
+ const advance=fixed?w/14:6*pitch;
+ const dy=fixed?h/8:pitch*height,lean=onkyo?dy*Math.tan(7*Math.PI/180):0;
  rows.forEach((line,row)=>{
   const chars=Array.from(line);
   const suffix=unit&&row===rows.length-1;
-  const x0=Math.max(0,(w-(widths[row]+(suffix?extra:0))*pitch)/2);
-  const y0=Math.max(0,(h-(rows.length*10-2)*dy)/2)+row*10*dy;
+  const x0=fixed?(14-chars.length)*advance/2+pitch:Math.max(0,(w-(widths[row]+(suffix?extra:0))*pitch)/2);
+  const y0=fixed?dy*.4:Math.max(0,(h-(rows.length*10-2)*dy)/2)+row*10*dy;
   chars.forEach((c,i)=>{
-   const pattern=onkyo&&c==="0"?"3e4141413e":vfdFont[c],x=x0+i*6*pitch;
+   const pattern=onkyo&&c==="0"?"3e4141413e":vfdFont[c],x=x0+i*advance;
    if(c==="\x12"&&chars[i+1]==="\x13"){
-    drawDolbyPair(ctx,x,y0,pitch,dy,lean);
+    drawDolbyPair(ctx,x,y0,pitch,dy,lean,fixed?pitch:undefined);
     return;
    }
    if(c==="\x13"&&chars[i-1]==="\x12")return;
@@ -115,6 +120,7 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",n
     }
    }
   });
-  if(suffix)drawUnit(ctx,x0+(widths[row]+.8)*pitch,y0+5*dy,(onkyo?1.65:3.25)*pitch);
+  if(suffix&&fixed)drawUnit(ctx,w-pitch*.45,y0+6.35*dy,pitch*.95);
+  else if(suffix)drawUnit(ctx,x0+(widths[row]+.8)*pitch,y0+5*dy,(onkyo?1.65:3.25)*pitch);
  });
 }

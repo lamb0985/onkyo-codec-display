@@ -4,7 +4,6 @@ html,body.wireless-screen{margin:0;overflow:hidden;background:#000;min-height:0;
 #wireless-panel{background:#000;padding:max(2vh,env(safe-area-inset-top)) max(2.6vw,env(safe-area-inset-right)) max(2vh,env(safe-area-inset-bottom)) max(2.6vw,env(safe-area-inset-left))}
 #wireless-panel{display:grid;align-items:center;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #wireless-panel .rz50{width:100%;margin:0;border:0;background:#000}
-#wireless-panel .rz50 .display-center{top:26.5%;height:70%;width:76%}
 #wireless-panel .rz50.multiline{height:min(100%,calc(4vw + var(--lines) * 9vw));aspect-ratio:auto}
 #wireless-panel .multiline :is(.signal-lamps,.speaker-lamps,.net-cursors){position:absolute;inset:0 0 auto;height:11.744cqw}
 #wireless-panel .multiline :is(.speaker-lamps,.net-cursors){top:calc(50% - 5.1cqw)}

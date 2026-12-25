@@ -25,8 +25,8 @@ class WirelessDisplayTest(unittest.TestCase):
             ("IFAHDMI 1,DTS-HD,48 kHz,7.1 ch,DTS Neural:X,7.1 ch,",
              (speakers-{"HL","HR"})|{"HDMI","DTS","NEURAL:X","SBL","SBR"}),
             ("IFAHDMI 1,PCM,48 kHz,2.0 ch,Stereo,2.0 ch,",{"HDMI","PCM","FL","FR"}),
-            ("IFA,,,,Dolby Atmos,5.1.4 ch,",speakers|{"DOLBY"}),
-            ("IFA,,,,DTS:X,5.1.4 ch,",speakers|{"DTS"}),
+            ("IFA,,,,Dolby Atmos,5.1.4 ch,",speakers),
+            ("IFA,,,,DTS:X,5.1.4 ch,",speakers),
             ("IFAN/A",set()),
         ]
         for mode in ("mirror","listening","codec","info"):
@@ -43,6 +43,43 @@ class WirelessDisplayTest(unittest.TestCase):
         self.push(cases[0][0])
         self.push("PWR00")
         self.assertEqual(self.manager.snapshot()["status"]["panel_indicators"],[])
+
+    def test_rz50_dts_capture_output_changes_on_both_panels(self):
+        self.manager.update_wireless({"enabled":True,"mode":"mirror"})
+        self.push("PWR01"); self.push("SLI10")
+        front={"HDMI","DTS","FL","FR","SW"}
+        bed=front|{"C","SL","SR"}
+        for mode,output,lamps in [
+            ("DTS Neural:X","5.1.4",bed|{"HL","HR","NEURAL:X"}),
+            ("Direct","5.1",bed),
+            ("Stereo","2.1",front),
+            ("Dolby Audio - Surr","5.1.4",bed|{"SURR","HL","HR"}),
+            ("Stereo","2.1",front)
+        ]:
+            packet=f"IFAHDMI 1,DTS-HD,48 kHz,7.1 ch B,{mode},{output} ch,"
+            for panel in (self.push(packet),self.manager.snapshot()["status"]):
+                self.assertCountEqual(panel["panel_indicators"],lamps,packet)
+        self.assertCountEqual(self.push("IFAHDMI 1,DTS-HD,48 kHz,7.1 ch B,Stereo,,")["panel_indicators"],{"HDMI","DTS"})
+
+    def test_secondary_lamps_and_cursors_require_receiver_reports(self):
+        self.push("PWR01"); self.push("SLI2B")
+        self.assertEqual(self.push("OSDUP")["panel_indicators"],[])
+        self.push("NDSW--"); self.push("ZPW01"); self.push("PW301")
+        self.push("SLP1E"); self.push("SPLAB")
+        flags={"NET","WIFI","Z2","Z3","SLEEP","AB"}
+        self.assertCountEqual(self.push("OSDLEFT")["panel_indicators"],flags)
+        self.push("NLTF00100000002")
+        state=self.push("NDSW--")
+        self.assertCountEqual(state["panel_indicators"],flags|{"USB","CURSOR_UP","CURSOR_DOWN"})
+        self.assertEqual(state["panel_blink"],["USB"])
+        self.assertEqual(self.push("NDSWM-")["panel_blink"],[])
+        self.assertEqual(self.push("NDS-M-")["panel_blink"],["NET"])
+        self.assertCountEqual(self.push("NLTF00100000001")["panel_indicators"],flags-{"WIFI"}|{"USB"})
+        self.push("ZPW00"); self.push("PW300"); self.push("SLPOFF"); self.push("SPLN/A")
+        self.assertEqual(self.push("SLI10")["panel_indicators"],[])
+        self.assertEqual(self.push("IFVHDMI 1,Unknown,,24bit,")["panel_indicators"],[])
+        self.assertEqual(self.push("IFVHDMI 1,4K(3840x2160) 60 Hz,RGB,36bit,")["panel_indicators"],["HDMI"])
+        self.assertEqual(self.push("SLI01")["panel_indicators"],[])
 
     def test_dd_plus_game_indicators(self):
         self.push("PWR01"); self.push("SLI10")
@@ -213,13 +250,14 @@ class WirelessDisplayTest(unittest.TestCase):
         self.assertEqual(self.manager.status["display"],"")
         self.assertTrue(self.manager.menu_busy)
         self.assertFalse(result["mirror_message"])
+        self.push("SLI2B")
         result=self.push("FLD"+"←↑↓→".encode().hex())
         self.assertEqual(result["display"],"←↑↓→")
         self.assertCountEqual([i for i in result["panel_indicators"] if i.startswith("CURSOR_")],
                               ["CURSOR_LEFT","CURSOR_UP","CURSOR_DOWN","CURSOR_RIGHT"])
         self.assertIsNone(self.manager.blank_due)
         self.push("FLD"+"Custom -32.0".encode().hex())
-        self.assertIn("CURSOR_RIGHT",self.push("OSDRIGHT")["panel_indicators"])
+        self.assertNotIn("CURSOR_RIGHT",self.push("OSDRIGHT")["panel_indicators"])
         self.assertNotIn("CURSOR_RIGHT",self.push("OSDENTER")["panel_indicators"])
 
     def test_wakeup_not_a_page_load_or_duplicate_power_message(self):

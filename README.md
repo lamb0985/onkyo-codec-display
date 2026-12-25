@@ -119,7 +119,9 @@ Enable **Enable wireless display** to suspend automatic input renaming and open 
 | Full audio codec | Saved audio-codec mapping |
 | INFO – Input format | Incoming audio format and source channel count, like the receiver's INFO screen |
 
-Full views fall back to input and volume when audio information is unavailable. Speaker indicators represent output channels, not the incoming channel count.
+Full views fall back to input and volume when audio information is unavailable. The dashboard shows inactive indicators dimly; wireless hides them. Mirror uses the receiver’s 14-cell spacing. The small Dolby indicators are solid; the two-cell Dolby glyph in the text line is a dot pattern.
+
+Speaker indicators follow the reported output layout, not the input channel count. Both two and four height channels share HL/HR. OCD leaves ambiguous positions unlit. A listening mode without an input format does not light a red codec logo.
 
 - Fonts: Dot matrix, Onkyo matrix, Block pixel, Studio mono and Clean sans.
 - Separate text and indicator colors, with Reset colors. Red indicators retain their status color.
