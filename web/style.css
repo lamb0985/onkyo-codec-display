@@ -43,6 +43,8 @@
 #profile-dialog p{margin:0}
 .display.rz50{position:relative;container-type:inline-size;width:100%;aspect-ratio:579/68;text-align:center}
 .rz50 .rz50-face{position:absolute;inset:0;pointer-events:none}
+/* The dashboard frame surrounds, rather than compresses, the 579:68 strip. */
+#front-panel .display.rz50{box-sizing:content-box;width:calc(100% - 2px)}
 .rz50 .indicator{position:absolute}
 .rz50 .lamp{display:block;width:100%;height:100%;color:#51615a}
 .rz50 .lamp:not(.lit){color:#50655a}
