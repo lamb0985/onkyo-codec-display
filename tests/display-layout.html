@@ -21,7 +21,7 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    constructor(path){super();check(path==="/api/display/events","Wrong stream");events=this}
    close(){}
   };
-  sample.wireless={mode:"listening",font:"matrix",wrap:true,revision:1};
+  sample.wireless={enabled:true,mode:"listening",font:"matrix",wrap:true,revision:1};
   w.fetch=async path=>{
    check(path==="/api/display","Unexpected request: "+path);
    return {ok:true,json:async()=>sample};
@@ -92,6 +92,11 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   check(d.querySelector("pre").textContent==="Setup","Temporary message overridden");
   sample.mirror_message=false;push({});
   check(d.querySelector("pre").textContent==="Dolby Surround -32.0","Latest mode not restored");
+  sample.info="DTS-HD     7.1";push({mode:"info",hide_volume:true,wrap:true});
+  check(d.querySelector("pre").textContent===sample.info,"INFO spacing");
+  check(!d.querySelector(".rz50").classList.contains("multiline"),"INFO split across lines");
+  push({enabled:false});check(d.querySelector("#wireless-panel").hidden,"Disabled display still on");
+  push({enabled:true});check(!d.querySelector("#wireless-panel").hidden,"Wireless did not resume");
   const net=d.createElement("div");
   net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET"]});
   check(!net.querySelector(".net-cursors"),"Unreported cursors");

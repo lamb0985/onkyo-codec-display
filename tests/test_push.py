@@ -152,6 +152,34 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set(); worker.join(3); avr.close()
 
+    def test_wireless_recovers_after_blank_and_no_audio_without_writes(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
+            s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+            m=Manager(s); m.update_wireless({"enabled":True,"mode":"info"})
+            stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                avr.menu=""; avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.menu_busy))
+                avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,"
+                avr.push("IFAN/A")
+                self.assertTrue(wait_for(lambda:m.display_snapshot().get("info")=="PCM        2.0",2))
+                self.assertEqual(m.display_snapshot()["listening"],"Dolby Surround")
+                self.assertTrue(m.menu_busy)
+                self.assertFalse(any(c.startswith("sNMCSL") for c in avr.commands))
+                avr.menu="1.I/O Assign";avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.status["display"]==avr.menu))
+                before=avr.commands.count("IFAQSTN")
+                avr.push("IFAN/A")
+                self.assertTrue(wait_for(lambda:m.status["audio_format"]==""))
+                time.sleep(.5)
+                self.assertEqual(avr.commands.count("IFAQSTN"),before)
+            finally:
+                stop.set();worker.join(3);avr.close()
+
     def test_incomplete_push_then_pcm_without_second_push(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()

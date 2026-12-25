@@ -4,10 +4,10 @@ function displayController(show,delay=setTimeout,cancel=clearTimeout){
  let previous=null,seenWakeup=null,timer=null,latest=null;
  return status=>{
   latest=status;
-  const power=status.power;
+  const power=status.wireless?.enabled===false?"disabled":status.power;
   const boot=power==="on"&&(previous==="standby"||
     (seenWakeup!==null&&status.wakeup>seenWakeup));
-  if(power!=="unknown")previous=power;
+  if(power!=="unknown"&&power!=="disabled")previous=power;
   if(power!=="unknown"&&Number.isInteger(status.wakeup))seenWakeup=status.wakeup;
   if(power!=="on"){
    if(timer!==null)cancel(timer);
@@ -43,7 +43,10 @@ function splashWaves(canvas){
 
 function wirelessReadout(status,appearance,overlay){
  const mode=appearance.mode;
- if(mode==="mirror")return [panelText(status),""];
+ const fallback=status.fallback||panelText(status);
+ if(mode==="mirror")return [status.native_display||status.mirror_message?panelText(status):fallback,""];
+ if(mode==="info")return [status.info||fallback,""];
+ if(!status[mode]&&!status.mirror_message)return [fallback,""];
  if(!appearance.hide_volume){
   return [wirelessText(status,mode),status.mirror_message||!status[mode]?"":String(status.volume_db??"")];
  }
@@ -60,9 +63,25 @@ function volumeOverlay(render,delay=setTimeout,cancel=clearTimeout){
  let timer;
  return (view,status)=>{
   cancel(timer);
-  const ms=view==="panel"&&status.wireless?.mode!=="mirror"&&status.wireless?.hide_volume?status.volume_ms:0;
+  const ms=view==="panel"&&["listening","codec"].includes(status.wireless?.mode)&&status.wireless?.hide_volume?status.volume_ms:0;
   render(view,status,ms>0);
   if(ms>0)timer=delay(()=>render(view,status,false),ms);
+ };
+}
+// Use the version of the loaded page, not the first event after a restart.
+function displayVersionGuard(loaded,reload,storage){
+ let reloading=false;
+ return version=>{
+  if(reloading)return false;
+  if(!version||!loaded||version===loaded){
+   if(version&&loaded)try{storage.removeItem("ocd-reload-version")}catch{}
+   return true;
+  }
+  try{
+   if(storage.getItem("ocd-reload-version")===version)return true;
+   storage.setItem("ocd-reload-version",version);
+  }catch{}
+  reloading=true;reload();return false;
  };
 }
 function startDisplay(){
@@ -81,7 +100,10 @@ function startDisplay(){
    drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native});
   }
  }
- const receive=displayController(volumeOverlay((view,status,overlay)=>{
+ let storage;
+ try{storage=window.sessionStorage}catch{}
+ const currentVersion=displayVersionGuard(panel.dataset.version,()=>location.reload(),storage);
+ const render=displayController(volumeOverlay((view,status,overlay)=>{
   const wasHidden=panel.hidden;
   panel.hidden=view!=="panel";splash.hidden=view!=="splash";
   if(view==="splash"){draw();return}
@@ -91,7 +113,8 @@ function startDisplay(){
   appearance=next;
   const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
   const line=nextLabel+(nextLevel?" "+nextLevel:"");
-  const native_display=!nextLevel&&nextLabel===status.native_display?nextLabel:"";
+  const native_display=!nextLevel&&(nextLabel===status.native_display||
+    (appearance.mode==="info"&&nextLabel===status.info))?nextLabel:"";
   const markup=panelMarkup({...status,display:line,native_display});
   if(!wasHidden&&!changed&&markup===lastMarkup)return;
   label=nextLabel;level=nextLevel;
@@ -106,6 +129,7 @@ function startDisplay(){
   }
   draw();
  }));
+ const receive=status=>{if(currentVersion(status.version))render(status)};
  const offline=()=>receive({power:"unknown"});
  function signIn(){
   stream?.close();offline();

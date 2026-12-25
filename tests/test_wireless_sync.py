@@ -57,11 +57,14 @@ class WirelessSyncTests(unittest.TestCase):
                 self.assertGreater(latest["updated_at_ms"],0)
                 self.assertEqual((latest["mode"],latest["font"],latest["wrap"]),("codec","round",False))
                 self.assertEqual(post({"mode":"codec"},phone)[0]["wireless"],latest)
-                for invalid in ({"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
+                for invalid in ({"enabled":1},{"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
                     post(invalid,phone,expected=400)
                 self.assertEqual(manager.snapshot()["wireless"],latest)
                 latest=post({"hide_volume":True},phone)[0]["wireless"]
                 self.assertTrue(receive()["wireless"]["hide_volume"])
+                latest=post({"enabled":True,"mode":"info"},phone)[0]["wireless"]
+                self.assertEqual(receive()["wireless"],latest)
+                self.assertFalse(store.settings["paused"])
                 restarted=Manager(Store(Path(directory)))
                 self.assertEqual(restarted.snapshot()["wireless"],latest)
                 self.assertNotIn("wireless",restarted.display_snapshot())

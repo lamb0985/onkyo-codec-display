@@ -171,6 +171,23 @@ class TestOCD(unittest.TestCase):
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
             r.rename("10","Atmos   ")
             send.assert_called_once_with("sNMCSLBD NMAtmos",write=True)
+    def test_wireless_pauses_only_automatic_renames(self):
+        with TemporaryDirectory() as td:
+            s=Store(Path(td));s.settings["host"]="test"
+            m=Manager(s);m.identity="test"
+            r=MagicMock();r.name.return_value="Volume";r.display.return_value="Volume   -32.0"
+            r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
+            m.update_wireless({"enabled":True})
+            m.poll(r);m.poll(r);r.rename.assert_not_called()
+            self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
+            self.assertFalse(s.settings["paused"])
+            s.settings["paused"]=True
+            m.update_wireless({"enabled":False})
+            m.poll(r);m.poll(r);r.rename.assert_not_called()
+            self.assertTrue(s.settings["paused"])
+            s.settings["paused"]=False
+            m.poll(r);m.poll(r);r.rename.assert_called_once_with("10","Atmos")
+
     def test_stable_rename_and_no_audio_leaves_name_unchanged(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.settings["host"]="test";s.inputs["10"]["original_name"]="Volume"

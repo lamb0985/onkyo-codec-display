@@ -51,14 +51,38 @@ const unicode={...info,native_display:"",display:"← ↑ ↓ →",panel_indicat
 assert.equal(wirelessText(unicode,"mirror"),unicode.display);
 for(const id of unicode.panel_indicators)assert.ok(panelMarkup(unicode).includes('data-indicator="'+id+'"'));
 assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");
-assert.equal(wirelessText(status,"listening"),"Dolby Surround");
+assert.equal(wirelessText(status,"listening"),pair+" Surround");
 assert.equal(wirelessText({display:"DVD"},"codec"),"DVD");
 for(const mode of ["codec","listening"]){
  for(const display of ["Volume -32.0","Setup","Muting","Stereo"]){
   assert.equal(wirelessText({...status,display,mirror_message:true},mode),display);
  }
- assert.equal(wirelessText({...status,mirror_message:false},mode),status[mode]);
+ assert.equal(wirelessText({...status,mirror_message:false},mode),mode==="listening"?pair+" Surround":status[mode]);
 }
+const input={display:"Volume   -32.0",native_display:"Volume   -32.0",info:"DTS-HD     7.1",codec:"DTS-HD",listening:"DTS Neural:X",volume_db:"-32.0",fallback:"BD/DVD -32.0"};
+for(const hide_volume of [true,false]){
+ for(const overlay of [true,false]){
+  assert.deepEqual(wirelessReadout(input,{mode:"info",hide_volume},overlay),["DTS-HD     7.1",""]);
+  assert.deepEqual(wirelessReadout(input,{mode:"mirror",hide_volume},overlay),[input.native_display,""]);
+ }
+}
+for(const mode of ["listening","codec","info","mirror"]){
+ const stopped={display:"",volume_db:"-32.0",fallback:"BD/DVD -32.0"};
+ assert.deepEqual(wirelessReadout(stopped,{mode,hide_volume:true},false),["BD/DVD -32.0",""]);
+}
+assert.equal(wirelessText({codec:"Dolby Atmos / Dolby TrueHD"},"codec"),pair+" Atmos / "+pair+" TrueHD");
+assert.equal(wirelessText({display:"Dolby Atmos"},"mirror"),"Dolby Atmos");
+let reloads=0;
+const saved=new Map();
+const session={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
+const versionCheck=displayVersionGuard("1",()=>reloads++,session);
+assert.equal(versionCheck("1"),true);
+assert.equal(versionCheck("2"),false);
+assert.equal(versionCheck("2"),false);
+assert.equal(reloads,1);
+assert.equal(displayVersionGuard("1",()=>reloads++,session)("2"),true);
+assert.equal(displayVersionGuard("2",()=>reloads++,session)("2"),true);
+assert.equal(reloads,1);
 assert.equal(readoutUnit("Atmos-32.0"),"dB");
 assert.equal(readoutUnit("Volume -32.0 dB"),"");
 assert.equal(readoutUnit("Setup", "-32.0"),"");
@@ -95,6 +119,8 @@ const controller=displayController((view,s)=>events.push([view,s.display]),(call
 },()=>{pending=null});
 const send=(power,wakeup,display)=>controller({power,wakeup,display});
 send("on",0,"TV");assert.equal(events.at(-1)[0],"panel");
+controller({power:"on",wakeup:0,wireless:{enabled:false}});assert.equal(events.at(-1)[0],"black");
+controller({power:"on",wakeup:0,wireless:{enabled:true}});assert.equal(events.at(-1)[0],"panel");
 send("standby",0);assert.equal(events.at(-1)[0],"black");
 send("on",1,"old");assert.equal(events.at(-1)[0],"splash");
 send("on",1,"new");assert.equal(events.at(-1)[0],"splash");
@@ -112,8 +138,8 @@ send("unknown",3);assert.equal(events.at(-1)[0],"black");assert.equal(pending,nu
  const render=volumeOverlay((view,state,overlay)=>{shown=wirelessReadout(state,state.wireless,overlay).join("|")},(fn,ms)=>{task=fn;return ms},()=>{task=null});
  render("panel",s);assert.equal(shown,"DVD|-31.5");
  render("panel",{...s,display:"Volume -31.5",volume_input:"DVD",mirror_message:true,volume_ms:1400});
- assert.equal(shown,"DVD|-31.5");task();assert.equal(shown,"Dolby Atmos|");
- assert.equal(wirelessReadout(s,{mode:"listening",hide_volume:true},false).join("|"),"Dolby Surround|");
+ assert.equal(shown,"DVD|-31.5");task();assert.equal(shown,pair+" Atmos|");
+ assert.equal(wirelessReadout(s,{mode:"listening",hide_volume:true},false).join("|"),pair+" Surround|");
  assert.equal(wirelessReadout({...s,display:"Setup",mirror_message:true},s.wireless,true).join("|"),"Setup|");
  assert.equal(wirelessReadout(s,{mode:"mirror",hide_volume:true},false).join("|"),"DVD -32.0|");
  render("panel",{...s,wireless:{mode:"mirror",hide_volume:true}});

@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.32: add wireless INFO input format, an opt-in wireless display switch that suspends automatic naming, and input/volume fallback during signal loss. Render Dolby marks in Full modes and reload the wireless page once on version changes.
+
 - 0.2.31: preserve native FLD spacing and draw the Dolby pair across two cells. Mirror mode always shows the receiver's volume line. Bound malformed FLD handling and keep automatic aliases within nine printable ASCII bytes.
 
 - 0.2.30: recover blank display reports with bounded retries, keep the dashboard and wireless mirror in sync, recognize Dolby Surround abbreviations and show native Dolby INFO text and directional indicators.

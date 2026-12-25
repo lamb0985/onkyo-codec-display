@@ -104,8 +104,10 @@ function panelMarkup(s){
 }
 // The server owns wireless settings; opening a display never writes preferences.
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-const wirelessDefaults={mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
+const wirelessDefaults={enabled:false,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror"||status.mirror_message||!status[mode])return panelText(status);
- return displayText(status[mode]);
+ // Full names come from IFA, not FLD. Only translate actual Dolby labels,
+ // never user-defined input names or arbitrary receiver notifications.
+ return displayText(status[mode]).replace(/(^| \/ )Dolby (?=\S)/g,"$1"+dolbyPair+" ");
 }

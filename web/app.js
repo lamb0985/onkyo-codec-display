@@ -33,7 +33,10 @@ function toast(text){const el=$("#toast");el.textContent=text;el.style.display="
 async function apiFetch(path,options){const r=await fetch(path,options);if(r.status===401){location.replace("/login");throw Error("Sign in required")}return r}
 async function post(path,data){try{const r=await apiFetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();if(!r.ok)throw Error(a.error||r.status);toast(path==="action"||path==="receiver-control"?"Action queued; check receiver and logs":"Saved");await refresh(path!=="receiver-control");return true}catch(err){toast(err.message);return false}}
 function updateHeader(){if(!state)return;const s=state.status,c=state.settings;$("#version").textContent=state.version;$("#logout").hidden=!state.auth.REQUIRE_AUTH||!!state.local_access;updateAvatar();$("#receiver").textContent=s.model+" · "+(c.host||"Receiver not configured");$("#connection").textContent=s.connected?"Connected":c.paused?"Paused":"Disconnected";$("#connection").classList.toggle("online",s.connected);$("#pause").textContent=c.paused||s.test_active?"Resume":"Pause";
-const operation=$("#operation");operation.textContent=({monitoring:"Monitoring",paused:"Paused",testing:"Testing",menu_protection:"Menu protection",settling:"Waiting for stability",transition:"Showing original name",display_brief:"Showing display type",test_failed:"Test failed",disconnected:"Disconnected",waiting:"Waiting"})[s.operation]||"Waiting";operation.title=s.message||"";if(s.test_pending)operation.textContent="Test queued";else if(s.test_cleanup)operation.textContent=s.operation==="menu_protection"?"Menu protection":"Test ending";}
+ const wirelessPause=!!state.wireless?.enabled;
+ $("#pause").disabled=wirelessPause&&!s.test_active;
+ $("#pause").title=wirelessPause?"Automatic naming is paused while wireless display is enabled.":"";
+const operation=$("#operation");operation.textContent=wirelessPause&&s.operation==="paused"?"Wireless · Naming paused":({monitoring:"Monitoring",paused:"Paused",testing:"Testing",menu_protection:"Menu protection",settling:"Waiting for stability",transition:"Showing original name",display_brief:"Showing display type",test_failed:"Test failed",disconnected:"Disconnected",waiting:"Waiting"})[s.operation]||"Waiting";operation.title=s.message||"";if(s.test_pending)operation.textContent="Test queued";else if(s.test_cleanup)operation.textContent=s.operation==="menu_protection"?"Menu protection":"Test ending";}
 let submittingMode=null;
 function pendingMode(s){
  return s.pending_mode||(submittingMode&&submittingMode.source===JSON.stringify(s.mode_source)?submittingMode.value:null);
@@ -133,15 +136,21 @@ function fontOptions(){
 }
 function updateWireless(){
  if(wirelessPending||!$("#wireless-mode"))return;
- const {mode,font,wrap,hide_volume}=state.wireless||wirelessDefaults;
+ const {enabled,mode,font,wrap,hide_volume}=state.wireless||wirelessDefaults;
+ $("#wireless-enabled").checked=!!enabled;
+ $("#wireless-launch").hidden=!enabled;
+ $("#wireless-hide-volume").disabled=mode==="mirror"||mode==="info";
  const choice=$("#wireless-mode"),type=$("#wireless-font"),wordWrap=$("#wireless-wrap");
  if(choice.value!==mode)choice.value=mode;
  if(type.value!==font)type.value=font;
  if(wordWrap.checked!==wrap)wordWrap.checked=wrap;
  $("#wireless-hide-volume").checked=!!hide_volume;
- const description=mode==="mirror"?
-  "Show the same text and indicators as the dashboard, including temporary messages.":
-  "Show the full "+(mode==="codec"?"audio codec":"listening mode")+" and volume. Temporary receiver messages take priority.";
+ const description={
+  mirror:"Match the dashboard, including temporary messages.",
+  info:"Show the input codec and channel count as on the receiver’s INFO screen.",
+  codec:"Show the full audio codec. Temporary receiver messages take priority.",
+  listening:"Show the full listening mode. Temporary receiver messages take priority."
+ }[mode];
  if($("#wireless-description").textContent!==description)$("#wireless-description").textContent=description;
 }
 function saveWireless(change){
@@ -216,19 +225,25 @@ function render(){if(!state)return;closeHelp();updateHeader();const s=state.stat
 const root=$("#content");
 if(page==="wireless"){
  root.innerHTML='<div class="panel wireless-options">'+
- '<label for="wireless-mode">Display mode</label><select id="wireless-mode">'+
+ '<div class="wireless-wrap"><label for="wireless-enabled"><input type="checkbox" id="wireless-enabled"> Enable wireless display</label>'+
+ help("Enable wireless display","Pauses automatic input renaming on all inputs. Turning this off preserves your manual Pause setting.")+'</div>'+
+ '<label for="wireless-mode">'+fieldHelp("Display mode","INFO shows the incoming format, not the speaker layout. Mirror follows the receiver’s current line.")+'</label><select id="wireless-mode">'+
  '<option value="mirror">Mirror receiver display</option>'+
  '<option value="listening">Full listening mode</option>'+
- '<option value="codec">Full audio codec</option></select>'+
+ '<option value="codec">Full audio codec</option>'+
+ '<option value="info">INFO – Input format</option></select>'+
  '<p class="muted" id="wireless-description"></p>'+
- '<label for="wireless-font">Font</label><select id="wireless-font">'+
+ '<label for="wireless-font">'+fieldHelp("Font","The display scales to each screen automatically.")+'</label><select id="wireless-font">'+
  fontOptions()+'</select>'+
- '<label class="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
- '<label class="wireless-wrap"><input type="checkbox" id="wireless-hide-volume"> Hide volume unless volume is changed</label>'+
+ '<div class="wireless-wrap"><label for="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
+ help("Word wrap","Split long names across lines. Native display lines stay on one row.")+'</div>'+
+ '<div class="wireless-wrap"><label for="wireless-hide-volume"><input type="checkbox" id="wireless-hide-volume"> Hide volume unless volume is changed</label>'+
+ help("Hide volume unless volume is changed","In the two Full modes, show volume for three seconds after an adjustment.")+'</div>'+
  '<p class="muted">Changes apply to every wireless display connected to this OCD server.</p>'+
  '<span role="status" id="wireless-status"></span>'+
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
+ $("#wireless-enabled").onchange=ev=>saveWireless({enabled:ev.target.checked});
  $("#wireless-mode").onchange=ev=>saveWireless({mode:ev.target.value});
  $("#wireless-font").onchange=ev=>saveWireless({font:ev.target.value});
  $("#wireless-wrap").onchange=ev=>saveWireless({wrap:ev.target.checked});

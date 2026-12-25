@@ -15,6 +15,29 @@ class WirelessDisplayTest(unittest.TestCase):
         self.manager.handle_push(message,1,self.store.settings,self.store.inputs)
         return self.manager.display_snapshot()
 
+    def test_info_input_format_and_stop_fallback(self):
+        self.manager.update_wireless({"enabled":True,"mode":"info","hide_volume":True})
+        self.store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+        self.push("PWR01"); self.push("SLI10")
+        for packet,expected in [
+            ("DTS-HD,48 kHz,7.1 ch B,DTS Neural:X,5.1.4 ch,","DTS-HD     7.1"),
+            ("Dolby Audio - DD,48 kHz,5.1 ch,Game-RPG,5.1.4 ch,","\x12\x13 DD      5.1"),
+            ("Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,","\x12\x13Atmos/TrueHD"),
+        ]:
+            result=self.push("IFAHDMI 1,"+packet)
+            self.assertEqual(result["info"],expected)
+            self.assertEqual(len(result["info"]),14)
+        self.push("FLD0000")
+        result=self.push("IFAN/A")
+        self.assertEqual((result["info"],result["codec"],result["listening"]),("","",""))
+        self.assertEqual(result["fallback"],"BD/DVD -32.0")
+        self.assertTrue(self.manager.menu_busy)
+        self.assertEqual(self.manager.status["display"],"")
+        result=self.push("IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,")
+        self.assertEqual(result["info"],"PCM        2.0")
+        self.assertEqual(result["listening"],"Dolby Surround")
+        self.assertNotIn("volume_ms",self.push("MVL65"))
+
     def test_volume_changes_and_lamps(self):
         from unittest.mock import patch
         self.store.wireless.update(hide_volume=True,mode="codec")
