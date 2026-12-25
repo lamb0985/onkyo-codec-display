@@ -53,6 +53,24 @@ class WirelessDisplayTest(unittest.TestCase):
         result=self.push("IFAHDMI 1,N/A,48 kHz,2.0 ch,Unknown,2.0 ch,")
         self.assertEqual((result["codec"],result["listening"]),("",""))
 
+    def test_blank_fallback_and_unicode_indicators(self):
+        self.store.inputs["10"].update(current_name="Custom")
+        self.push("PWR01"); self.push("SLI10")
+        result=self.push("FLD0000")
+        self.assertEqual(result["display"],"Custom -32.0")
+        self.assertEqual(self.manager.snapshot()["status"]["display"],result["display"])
+        self.assertEqual(self.manager.status["display"],"")
+        self.assertTrue(self.manager.menu_busy)
+        self.assertFalse(result["mirror_message"])
+        result=self.push("FLD"+"←↑↓→".encode().hex())
+        self.assertEqual(result["display"],"←↑↓→")
+        self.assertCountEqual([i for i in result["panel_indicators"] if i.startswith("CURSOR_")],
+                              ["CURSOR_LEFT","CURSOR_UP","CURSOR_DOWN","CURSOR_RIGHT"])
+        self.assertIsNone(self.manager.blank_due)
+        self.push("FLD"+"Custom -32.0".encode().hex())
+        self.assertIn("CURSOR_RIGHT",self.push("OSDRIGHT")["panel_indicators"])
+        self.assertNotIn("CURSOR_RIGHT",self.push("OSDENTER")["panel_indicators"])
+
     def test_wakeup_not_a_page_load_or_duplicate_power_message(self):
         self.assertEqual(self.push("PWR01")["wakeup"],0)
         self.assertEqual(self.push("PWR00"),{"power":"standby","wakeup":0})

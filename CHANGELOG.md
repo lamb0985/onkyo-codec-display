@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.30: recover blank display reports with bounded retries, keep the dashboard and wireless mirror in sync, recognize Dolby Surround abbreviations and show native Dolby INFO text and directional indicators.
+
 - 0.2.29: add shared wireless volume hiding with a three-second input/volume readout, private subnet login exceptions, and a separate factory name restore. Keep embedded surround marks green, show Wi-Fi from receiver network status, and support explicit Auto Standby reports with a manual fallback.
 
 - 0.2.28: share Wireless Display mode, font and word wrap across devices using the existing live stream. The server saves the latest settings and restores them on reconnect. Dashboard fonts remain local.

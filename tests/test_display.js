@@ -16,6 +16,14 @@ for(const portrait of [false,true]){
 }
 const status={display:"DVD  -32.0",listening:"Dolby Surround",codec:"DTS-HD Master Audio"};
 assert.equal(wirelessText(status,"mirror"),"DVD  -32.0");
+const info={connected:true,power:"on",active:"10",display:String.fromCharCode(18,19)+" Atmos",mirror_message:true};
+assert.equal(wirelessText(info,"mirror"),"Dolby Atmos");
+assert.ok(panelMarkup(info).includes(">Dolby Atmos</pre>"));
+assert.equal(wirelessText({...info,display:"DD DSurr"},"mirror"),"Dolby Surround");
+assert.equal(wirelessText({...info,display:"DD Atmos",mirror_message:false},"mirror"),"DD Atmos");
+const unicode={...info,display:"← ↑ ↓ →",panel_indicators:["CURSOR_LEFT","CURSOR_UP","CURSOR_DOWN","CURSOR_RIGHT"]};
+assert.equal(wirelessText(unicode,"mirror"),unicode.display);
+for(const id of unicode.panel_indicators)assert.ok(panelMarkup(unicode).includes('data-indicator="'+id+'"'));
 assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");
 assert.equal(wirelessText(status,"listening"),"Dolby Surround");
 assert.equal(wirelessText({display:"DVD"},"codec"),"DVD");

@@ -1,4 +1,11 @@
 const displayText=v=>String(v??"").replaceAll("\x12\x13","DD").replace(/[\x12\x13]/g,"?");
+// FLD uses the native Dolby pair in INFO; do not rewrite user's input names.
+function panelText(status){
+ const value=status.display||"—";
+ if(status.mirror_message===false)return displayText(value);
+ return displayText(value.replace(/^(?:\x12\x13|DD\s+)\s*(Atmos|DSurr?|Surr|Surround)(?=$|\s)/i,
+  (_,mode)=>/^atmos$/i.test(mode)?"Dolby Atmos":"Dolby Surround"));
+}
 const escapeHTML=v=>displayText(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const e=escapeHTML;
 
@@ -69,7 +76,7 @@ function readoutUnit(text,level){
 function panelMarkup(s){
  const online=s.connected&&s.power==="on";
  const active=new Set(online?(s.panel_indicators||[]):[]);
- const net=online&&s.active==="2B"&&rz50Cursors.some(([id])=>active.has(id));
+ const net=online&&rz50Cursors.some(([id])=>active.has(id));
  const lamp=([id,x,y,w,h,label=id])=>{
   if(!active.has(id))return "";
   const blink=id==="MUTING";
@@ -84,7 +91,7 @@ function panelMarkup(s){
   if(active.has("A")||active.has("B"))return lamp(["A",36,73,7,7])+lamp(["B",43,73,7,7]);
   return lamp(slot);
  }).join("");
- const text=displayText(s.connected&&s.power!=="standby"?(s.display||"—"):"—");
+ const text=s.connected&&s.power!=="standby"?panelText(s):"—";
  return '<div class="display rz50"><div class="rz50-face"><div class="signal-lamps">'+rz50Strip.map(lamp).join("")+'</div>'+
   '<div class="speaker-lamps">'+speakers+'</div>'+(net?'<div class="net-cursors">'+rz50Cursors.map(lamp).join("")+'</div>':'')+
   '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'">'+e(text)+'</pre></div></div>';
@@ -93,6 +100,6 @@ function panelMarkup(s){
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
 const wirelessDefaults={mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
 function wirelessText(status,mode){
- if(mode==="mirror"||status.mirror_message||!status[mode])return displayText(status.display||"—");
+ if(mode==="mirror"||status.mirror_message||!status[mode])return panelText(status);
  return displayText(status[mode]);
 }

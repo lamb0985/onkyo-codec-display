@@ -123,6 +123,62 @@ class TestPush(unittest.TestCase):
         finally: avr.close()
 
 
+    def test_blank_display_recovery_and_audio_transition(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            store=Store(Path(td)); store.settings.update(host="127.0.0.1",port=avr.port)
+            store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+            m=Manager(store); stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True); worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                avr.menu=""; avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.menu_busy))
+                avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,"
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:m.display_snapshot()["listening"]=="Dolby Surround"))
+                self.assertEqual(m.display_snapshot()["codec"],"PCM")
+                self.assertEqual(avr.name,"Atmos")
+                avr.menu=None  # No normal FLD push or volume adjustment.
+                self.assertTrue(wait_for(lambda:avr.name=="Surround" and m.status["display"].startswith("Surround"),2))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                count=avr.commands.count("FLDQSTN")
+                avr.menu=""; avr.push(avr.display())
+                self.assertTrue(wait_for(lambda:m.blank_retries==2 and m.blank_due is None,2))
+                time.sleep(.35)
+                self.assertEqual(avr.commands.count("FLDQSTN"),count+2)
+                self.assertEqual(avr.name,"Surround")
+                self.assertEqual(avr.connections,1)
+            finally:
+                stop.set(); worker.join(3); avr.close()
+
+    def test_incomplete_push_then_pcm_without_second_push(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            store=Store(Path(td)); store.settings.update(host="127.0.0.1",port=avr.port)
+            store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+            m=Manager(store); stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True); worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,"
+                avr.push("IFAHDMI 1,,,,,,")
+                self.assertTrue(wait_for(lambda:avr.name=="Surround",2))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                for volume in ("65","66"):
+                    avr.menu="Volume -31.5"; avr.push(avr.display()); avr.push("MVL"+volume)
+                    self.assertTrue(wait_for(lambda:m.overlay_due is not None,1))
+                    avr.menu=None
+                    self.assertTrue(wait_for(lambda:m.status["display"].startswith("Surround") and not m.menu_busy,2))
+                    self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                avr.audio="IFAHDMI 1,,,,,,"; avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="waiting" and m.audio_retries==2,2))
+                count=len(avr.commands); time.sleep(.4)
+                self.assertEqual(len(avr.commands),count)
+                self.assertEqual(avr.name,"Surround")
+            finally:
+                stop.set(); worker.join(3); avr.close()
+
     def test_persistent_session_idle_menu_resume_and_pause(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()

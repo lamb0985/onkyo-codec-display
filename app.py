@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.29"
+VERSION = "0.2.30"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -183,14 +183,16 @@ ALIASES={}
 for kind,rows in (("listening_modes",MODE_ROWS),("audio_codecs",CODEC_ROWS)):
     ALIASES[kind]={normalize(a):name for name,label,old in rows for a in [name,*GROUPS[old]]}
 ALIASES["audio_codecs"].update({normalize(a):"Dolby Atmos" for a in ("Dolby Atmos/TrueHD","Dolby Atmos/DD+","Dolby Atmos/DDP","Dolby Atmos/MAT")})
-ALIASES["listening_modes"].update({normalize("DSurr"):"Dolby Surround"})
+ALIASES["listening_modes"].update({"dsurr":"Dolby Surround","dddsur":"Dolby Surround","dddsurr":"Dolby Surround",
+                                   "ddsurr":"Dolby Surround","ddsurround":"Dolby Surround","ddatmos":"Dolby Atmos"})
+ALIASES["audio_codecs"]["ddatmos"]="Dolby Atmos"
 
 def canonical_name(value,kind):
     key=normalize(value)
     if key in ALIASES[kind]: return ALIASES[kind][key]
     if kind=="listening_modes":
         # Only documented speaker-layout suffixes, never arbitrary prefixes.
-        match=re.fullmatch(r"(?:Dolby\s+(?:Audio\s*-\s*)?)?(Atmos|DSurr?|Surr|Surround)\s+\d(?:\.\d){1,2}(?:/\d(?:\.\d){1,2})?(?:\s*\(Dolby Audio - Surr\))?",value.strip(),re.I)
+        match=re.fullmatch(r"(?:(?:Dolby\s+(?:Audio\s*-\s*)?|DD\s+))?(Atmos|DSurr?|Surr|Surround)\s+\d(?:\.\d){1,2}(?:/\d(?:\.\d){1,2})?(?:\s*\(Dolby Audio - Surr\))?",value.strip(),re.I)
         if match: return "Dolby Atmos" if match.group(1).lower()=="atmos" else "Dolby Surround"
     return None
 
@@ -430,6 +432,9 @@ def panel_indicators(status,standby_fallback=False):
             if lfe=="1":flags.append("SW")
             if height:flags.extend(("HL","HR"))
     if status.get("muted") is True:flags.append("MUTING")
+    for symbol,direction in zip("←↑↓→",("LEFT","UP","DOWN","RIGHT")):
+        if symbol in status.get("display","") or status.get("cursor")==direction:
+            flags.append("CURSOR_"+direction)
     return flags
 
 WIRELESS_DEFAULTS={"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"revision":0,"updated_at_ms":0}
@@ -543,6 +548,13 @@ def mapping_label(kind,name,label,limit):
 def receiver_alias(label,limit):
     return label.encode("utf-8")[:min(limit,9)].decode("utf-8","ignore").rstrip()
 
+def decode_display(value):
+    # FLD is hex-encoded UTF-8. Keep real Unicode and the receiver's Dolby
+    # bytes intact; interpret them only when painting the panel.
+    try: data=bytes.fromhex(value)
+    except ValueError: return ""
+    return data.decode("utf-8","replace").strip("\x00 \t\r\n")
+
 def normal_display(display, name, width=14):
     name,display = name.strip(),display.strip()
     if not name: return False
@@ -595,7 +607,7 @@ class Receiver:
     def name(self,id):
         selector=SELECTORS[id][0]; prefix="sNMCSL"+selector+"NM"
         return self.send("sNMCQSTNSL"+selector,prefix)[len(prefix):]
-    def display(self): return bytes.fromhex(self.send("FLDQSTN")[3:]).decode("utf-8","replace").strip()
+    def display(self): return decode_display(self.send("FLDQSTN")[3:])
     def rename(self,id,target):
         target=valid_label(target)
         self.send("sNMCSL"+SELECTORS[id][0]+"NM"+target,write=True)
@@ -667,7 +679,7 @@ class PushReceiver(Receiver):
         return self.values.get(code) or self.send(code+"QSTN")
 
     def observed_display(self):
-        return bytes.fromhex(self.observed("FLD")[3:]).decode("utf-8","replace").strip()
+        return decode_display(self.observed("FLD")[3:])
 
     def observed_name(self,id):
         return self.names.get(id) or self.name(id)
@@ -731,6 +743,8 @@ class Manager:
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
         self.mode_overlay_until=0; self.mode_overlay_modes=set()
         self.overlay_due=None
+        self.blank_due=None; self.blank_retries=0; self.cursor_due=None
+        self.audio_retries=0; self.notice_until=0; self.volume_notice_until=0
         self.state_condition=threading.Condition(); self.state_revision=0
     def state_changed(self):
         with self.state_condition:
@@ -865,6 +879,7 @@ class Manager:
                 self.log("Remote key delivery unconfirmed: "+command)
                 raise
             self.control_request=None
+            if command.startswith("OSD"): self.show_cursor(command[3:],time.monotonic())
             if command.startswith("LMD"):
                 # The receiver chooses the next compatible mode, not OCD.
                 self.start_mode_overlay(time.monotonic(),compatible_modes(self.status.get("panel_audio") or []))
@@ -873,21 +888,29 @@ class Manager:
             self.log("Remote key sent: "+command)
             return True
 
+    def show_cursor(self,value,now):
+        # Only a direction reported by the AVR or a transmitted WebUI key.
+        self.status["cursor"]=value if value in ("LEFT","RIGHT","UP","DOWN") else None
+        self.cursor_due=now+1 if self.status["cursor"] else None
+
     def clear_mode_overlay(self):
-        self.mode_overlay_until=0; self.mode_overlay_modes=set(); self.overlay_due=None
+        self.mode_overlay_until=0; self.mode_overlay_modes=set(); self.overlay_due=None; self.notice_until=0; self.volume_notice_until=0
 
     def start_mode_overlay(self,now,modes):
         self.mode_overlay_until=now+MODE_TRANSITION_SECONDS
         self.mode_overlay_modes=set(modes)
 
     def classify_mode_overlay(self,display,now):
-        if now>=self.mode_overlay_until or not mode_overlay_matches(display,self.mode_overlay_modes):
+        # A volume notice can arrive on either side of MVL, without an LMD.
+        volume=now<max(self.status.get("volume_until",0),self.volume_notice_until) and re.fullmatch(r"Vol(?:ume)?\s*[+\-−]?\d{1,3}(?:\.\d)?(?:\s*dB)?",display,re.I)
+        notice=now<self.notice_until and mode_overlay_matches(display,[reported_mode(self.status.get("panel_audio") or [])])
+        if not volume and not notice and (now>=self.mode_overlay_until or not mode_overlay_matches(display,self.mode_overlay_modes)):
             self.overlay_due=None
             return False
         self.menu_busy=False
         self.overlay_due=now+MODE_VERIFY_INTERVAL
         self.event_due=None
-        self.note("Receiver listening mode notification; waiting for normal display","settling")
+        self.note("Receiver notification; waiting for normal display","settling")
         return True
 
     def process_mode_control(self,r,settings,request):
@@ -966,6 +989,15 @@ class Manager:
         self.event_due=now
         if fresh: self.event_budget=3
 
+    def track_display(self,display,now):
+        # A blank FLD is not proof that a menu closed. Retry only twice
+        # per blank interval, then wait for the next receiver event.
+        self.status["display"]=display
+        if display:
+            self.blank_due=None; self.blank_retries=0
+        elif self.blank_due is None and self.blank_retries<2:
+            self.blank_due=now+MODE_VERIFY_INTERVAL
+
     def pushed_display_normal(self,display,settings,inputs):
         active=self.status.get("active")
         item=inputs.get(active,{})
@@ -981,6 +1013,7 @@ class Manager:
     def _handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
+        if code=="OSD": self.show_cursor(value,now)
         if code=="NDS":
             self.status["wifi"]=value[:1].upper()=="W"
             return
@@ -988,21 +1021,35 @@ class Manager:
             if self.original_transition and self.original_transition[0]!=value.upper(): self.original_transition=None
             if self.status.get("active")!=value.upper():
                 self.brief_seen=None; self.clear_mode_overlay()
+                self.show_cursor("",now)
+                self.blank_due=None; self.blank_retries=0
+                self.status.update(display="",display_hex="")
+                self.audio_retries=0
                 self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="",control_result="")
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
         elif code=="IFA":
             fields=value.split(",")
-            if not usable_audio(fields) and now<self.mode_overlay_until:
+            self.audio_retries=0
+            if usable_audio(fields) and not self.status.get("display") and self.blank_due is None and self.blank_retries>=2:
+                # A new signal can follow a long blank interval.
+                self.blank_retries=0; self.track_display("",now)
+            if not usable_audio(fields) and now<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
                 # Keep the last valid status through a bounded DSP transition.
                 return
+            previous_mode=reported_mode(self.status.get("panel_audio") or [])
             self.status["panel_audio"]=fields
+            if usable_audio(fields) and not settings["paused"] and settings["menu_protection"]:
+                mode=reported_mode(fields)
+                if mode in MODE_COMMANDS and mode!=previous_mode:
+                    self.notice_until=now+3
+                    if self.menu_busy and not self.pushed_display_normal(self.status["display"],settings,inputs):
+                        self.classify_mode_overlay(self.status["display"],now)
             self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         elif code=="FLD":
-            try: display=bytes.fromhex(value).decode("utf-8","replace").strip()
-            except ValueError: display=""
-            self.status["display"]=display
+            display=decode_display(value)
+            self.track_display(display,now)
             standby=re.fullmatch(r"AUTO\s*ST(?:BY|ANDBY)\s*[:=]?\s*(ON|OFF)",display,re.I)
             if standby: self.status["auto_standby"]=standby[1].upper()=="ON"
             self.status["display_hex"]=value.upper()
@@ -1030,6 +1077,8 @@ class Manager:
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off:
                 self.network_queried=False; self.transport_discovered=False
+                self.show_cursor("",now)
+                self.blank_due=None; self.blank_retries=0
                 self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None)
                 self.menu_busy=False
                 self.clear_mode_overlay()
@@ -1047,6 +1096,9 @@ class Manager:
             previous=self.status.get("volume","")
             if re.fullmatch(r"[0-9A-Fa-f]{2}",value) and re.fullmatch(r"[0-9A-Fa-f]{2}",previous) and value.upper()!=previous.upper():
                 self.status["volume_until"]=now+3
+            if self.menu_busy and not settings["paused"] and re.fullmatch(r"[0-9A-Fa-f]{2}",value):
+                self.volume_notice_until=now+3
+                self.classify_mode_overlay(self.status["display"],now)
             self.status["volume"]=value
         elif code=="AMT": self.status["muted"]={"00":False,"01":True}.get(value)
         if code=="LMD" and value!="11":
@@ -1060,11 +1112,13 @@ class Manager:
             self.event_due=None; self.reset_observation()
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
         if code=="IFA" and pure_audio(self.status["listening_mode"]):
+            self.blank_due=None; self.clear_mode_overlay()
             self.event_due=None; self.reset_observation()
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
         if self.menu_busy or self.power_off or self.overlay_due is not None: return
         if code in ("SLI","IFA","IFV","LMD","PWR","FLD"):
             self.reset_observation(); self.schedule_event(now)
+            if code=="IFA" and not usable_audio(fields): self.event_due=now+MODE_VERIFY_INTERVAL
         elif code in ("MVL","AMT","DIF","OSD") and self.event_due is not None:
             # Defer already-pending work during remote operation. Volume-only
             # changes must not trigger a new audio interrogation.
@@ -1135,6 +1189,7 @@ class Manager:
     def update_name(self,r,id,target,settings,active,expected=None,generation=None):
         if isinstance(r,PushReceiver) and settings["menu_protection"]:
             live_display=r.display()
+            self.track_display(live_display,time.monotonic())
             if not self.pushed_display_normal(live_display,settings,self.store.snapshot()["inputs"]):
                 if self.classify_mode_overlay(live_display,time.monotonic()): return False
                 self.menu_busy=True; self.reset_observation()
@@ -1154,6 +1209,7 @@ class Manager:
         if settings["menu_protection"]:
             active_name=current if active==id else r.name(active).strip() if active in SELECTORS else ""
             display=r.display()
+            if isinstance(r,PushReceiver): self.track_display(display,time.monotonic())
             if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
                 if not normal_display(display,active_name,settings["display_width"]):
                     if self.classify_mode_overlay(display,time.monotonic()): return False
@@ -1170,8 +1226,7 @@ class Manager:
         if isinstance(r,PushReceiver) and active==id:
             # If the receiver does not push its own rename display, the old
             # cached FLD text must not be treated as the next menu state.
-            try: cached=bytes.fromhex(r.values.get("FLD","")[3:]).decode("utf-8","replace").strip()
-            except ValueError: cached=""
+            cached=decode_display(r.values.get("FLD","")[3:])
             if not normal_display(cached,target,settings["display_width"]):
                 r.values.pop("FLD",None)
                 # Some receivers update the name silently. Fetch the actual
@@ -1284,6 +1339,8 @@ class Manager:
         pushed=isinstance(r,PushReceiver)
         if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
             first_display=r.observed_display()
+            self.track_display(first_display,time.monotonic())
+            self.status["display_hex"]=r.values.get("FLD","")[3:].upper()
             active_known=self.status.get("active")
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
                 self.status["display"]=first_display
@@ -1305,7 +1362,7 @@ class Manager:
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
-        if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until:
+        if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
             # Never rename based on a transient/incomplete signal.
             if pushed: r.values.pop("IFA",None)
             self.note("Waiting for receiver audio confirmation","settling")
@@ -1313,12 +1370,25 @@ class Manager:
             self.event_due=min(self.mode_overlay_until,time.monotonic()+MODE_VERIFY_INTERVAL)
             self.event_budget=3
             return
+        if pushed and not usable_audio(fields) and not (len(fields)>4 and pure_audio(fields[4])) and self.audio_retries<2:
+            # A brief no-signal report may be the only push at playback stop.
+            # Re-read IFA, never write from an incomplete report or poll idle.
+            self.audio_retries+=1
+            r.values.pop("IFA",None)
+            self.event_due=time.monotonic()+MODE_VERIFY_INTERVAL
+            self.note("Waiting for receiver audio confirmation","settling")
+            return
+        if usable_audio(fields): self.audio_retries=0
         self.status["panel_audio"]=fields
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try:
-            self.status["display"]=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
+            display=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
+            if pushed: self.track_display(display,time.monotonic())
+            else: self.status["display"]=display
             if pushed: self.status["display_hex"]=r.values.get("FLD","")[3:].upper()
-        except Exception: self.status["display"]=""
+        except Exception:
+            if pushed: self.track_display("",time.monotonic())
+            else: self.status["display"]=""
         if settings["paused"] and not self.manual_work():
             self.note("Paused; monitoring receiver updates","paused"); return
         if self.identity!=settings["host"] or (pushed and not self.transport_discovered):
@@ -1505,7 +1575,8 @@ class Manager:
                         self.transport=transport
                     address=wanted; self.status["connected"]=True
                     self.network_queried=False; self.transport_discovered=False
-                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="")
+                    self.blank_due=None; self.blank_retries=0; self.show_cursor("",now); self.audio_retries=0
+                    self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.clear_mode_overlay()
                     if self.brief_display is None: self.brief_seen=None
@@ -1529,8 +1600,8 @@ class Manager:
                 request=self.control_request
                 if request:
                     timeout=max(0.001,min(CONTROL_WAKE_INTERVAL,request.get("next_verify",0)-time.monotonic()))
-                if self.overlay_due is not None:
-                    timeout=min(timeout,max(0.001,self.overlay_due-time.monotonic()))
+                for due in (self.overlay_due,self.blank_due,self.cursor_due):
+                    if due is not None: timeout=min(timeout,max(0.001,due-time.monotonic()))
                 if transport.receive(timeout):
                     for _ in range(63):
                         if not transport.receive(0.001): break
@@ -1542,6 +1613,16 @@ class Manager:
                 now=time.monotonic()
                 if self.control_request is not None:
                     if self.process_control(transport,settings): continue
+                if self.cursor_due is not None and now>=self.cursor_due:
+                    self.show_cursor("",now); self.state_changed()
+                if self.blank_due is not None and now>=self.blank_due and not self.power_off:
+                    if pure_audio(self.status.get("listening_mode","")):
+                        self.blank_due=None
+                        continue
+                    reply=transport.send("FLDQSTN")
+                    self.blank_due=None; self.blank_retries+=1
+                    self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
+                    continue
                 if self.overlay_due is not None and now>=self.overlay_due:
                     # Only probe a recognized, bounded mode notification.
                     # Any other busy display immediately restores menu protection.
@@ -1584,14 +1665,28 @@ class Manager:
                 self.note("Receiver communication: "+str(e),"disconnected")
                 retry_at=time.monotonic()+(0 if intentionally_closed else 5)
         if self.transport: self.transport.close(); self.transport=None
+    def panel_status(self):
+        # Presentation only: a fallback must never satisfy a live write guard.
+        status=copy.deepcopy(self.status)
+        status["volume_db"]=volume_db(status)
+        status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
+        item=self.store.inputs.get(status.get("active"),{})
+        status["mirror_message"]=mirror_message(status,item,self.store.settings["display_width"])
+        if status.get("power")=="on" and not status.get("display") and not pure_audio(status.get("listening_mode","")):
+            name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name")
+            if name:
+                level=status["volume_db"]
+                status["display"]=name+(" "+level if level else "")
+        return status
+
     def display_snapshot(self):
         """Project the existing receiver state without reading the AVR or sending controls."""
         with self.store.lock:
-            status=copy.deepcopy(self.status)
+            status=self.panel_status()
             wakeup=self.display_wakeup
             wireless=self.store.wireless.copy()
             item=self.store.inputs.get(status.get("active"),{})
-            mirror=mirror_message(status,item,self.store.settings["display_width"])
+            mirror=status["mirror_message"]
         power=status.get("power") if status.get("connected") else "unknown"
         result={"power":power,"wakeup":wakeup}
         if power!="on": return result
@@ -1612,7 +1707,7 @@ class Manager:
             codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
         mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
         result.update(connected=True, active=status.get("active"), display=status.get("display",""),
-                      panel_indicators=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False)), volume_db=volume_db(status),
+                      panel_indicators=status["panel_indicators"], volume_db=status["volume_db"],
                       mirror_message=mirror, codec=codec, listening=canonical_name(mode,"listening_modes") or mode)
         return result
 
@@ -1621,9 +1716,7 @@ class Manager:
         with self.store.lock:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
             if self.store.auth.get("local_subnets"): auth["local_subnets"]=self.store.auth["local_subnets"].copy()
-            status=copy.deepcopy(self.status)
-            status["volume_db"]=volume_db(status)
-            status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
+            status=self.panel_status()
             audio=status.pop("panel_audio",[]) or []
             source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None
             status["mode_source"]=source

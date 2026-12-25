@@ -119,7 +119,7 @@ function bindDisplayTiming(form){
  type.onchange=()=>{if(type.checked)input.checked=false};
 }
 function dashboardStats(s){
- return [["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]];
+ return [["Audio format",s.audio_format,"The source audio codec reported by the receiver."],["Listening mode",s.current_listening_mode||s.listening_mode,"The processing mode currently selected on the receiver."],["Active input",s.control_inputs?.[s.active]||state.inputs[s.active]?.factory_name||s.active,"The currently selected main-zone input."],["Output channels",s.output_channels,"The receiver-reported output speaker channel configuration."]];
 }
 function dashboardFont(){
  try{
