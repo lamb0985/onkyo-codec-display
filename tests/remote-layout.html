@@ -44,13 +44,15 @@ frame.onload=async()=>{
   const fontControl=d.querySelector("#dashboard-font");
   check(fontControl.options.length===5,"Dashboard font menu");
   check(w.getComputedStyle(d.querySelector("#front-panel .rz50")).backgroundColor==="rgb(0, 0, 0)","Dashboard black");
-  check(d.querySelector("#front-panel [data-indicator=DOLBY] svg path"),"Missing Dolby mark");
+  const dolby=d.querySelector("#front-panel [data-indicator=DOLBY]");
+  check(dolby.querySelectorAll("svg rect").length===44&&
+        w.getComputedStyle(dolby.querySelector("rect")).fill==="rgb(255, 72, 72)","Red Dolby matrix");
   check(!d.querySelector("#front-panel .net-cursors"),"Cursors outside NET");
   check(!d.querySelector("#front-panel [data-indicator=DTS]"),"Inactive logo");
   const mute=d.querySelector("#front-panel [data-indicator=MUTING]");
   check(w.getComputedStyle(mute).color==="rgb(255, 72, 72)"&&mute.classList.contains("blink"),"Red MUTE");
   const surround=d.querySelector("#front-panel [data-indicator=SURR]");
-  check(w.getComputedStyle(surround.querySelector("path")).fill==="rgb(164, 237, 179)"&&
+  check(surround.querySelectorAll("svg rect").length===44&&w.getComputedStyle(surround.querySelector("rect")).fill==="rgb(164, 237, 179)"&&
         w.getComputedStyle(surround.querySelector("text")).fill==="rgb(164, 237, 179)","Surr colors");
   check(d.querySelector("#front-panel pre").dataset.unit==="dB","Dashboard unit");
   fontControl.value="sans";fontControl.dispatchEvent(new w.Event("change"));
@@ -82,6 +84,10 @@ frame.onload=async()=>{
   choice.value="listening";choice.dispatchEvent(new w.Event("change"));
   const font=d.querySelector("#wireless-font"),wrap=d.querySelector("#wireless-wrap");
   check(font.options.length===5&&font.value==="matrix"&&wrap.checked,"Wireless defaults");
+  for(const key of ["text","indicator"]){
+   const color=d.querySelector("#wireless-"+key+"-color");
+   check(color.type==="color"&&color.value==="#a4edb3","Default "+key+" color");
+  }
   font.value="round";font.dispatchEvent(new w.Event("change"));wrap.click();
   await new Promise(resolve=>setTimeout(resolve,0));
   check(JSON.stringify(edits)===JSON.stringify([{mode:"listening"},{font:"round"},{wrap:false}]),"Wireless writes");

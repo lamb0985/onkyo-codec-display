@@ -105,6 +105,10 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",n
     for(let bit=0;bit<8;bit++)if(mask&(1<<bit)){
      if(onkyo){
       ctx.fillRect(x+(col+.06)*pitch+(3-bit)*lean,y0+(bit+.06)*dy,pitch*.88,dy*.88);
+     }else if(font==="round"){
+      ctx.beginPath();
+      ctx.arc(x+(col+.5)*pitch,y0+(bit+.5)*pitch,pitch*.425,0,Math.PI*2);
+      ctx.fill();
      }else if(font==="block"){
       ctx.fillRect(x+col*pitch,y0+bit*pitch,pitch,pitch);
      }else ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*pitch,pitch*.81,pitch*.81);
