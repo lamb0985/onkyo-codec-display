@@ -4,10 +4,10 @@ function displayController(show,delay=setTimeout,cancel=clearTimeout){
  let previous=null,seenWakeup=null,timer=null,latest=null;
  return status=>{
   latest=status;
-  const power=status.wireless?.enabled===false?"disabled":status.power;
+  const power=status.power;
   const boot=power==="on"&&(previous==="standby"||
     (seenWakeup!==null&&status.wakeup>seenWakeup));
-  if(power!=="unknown"&&power!=="disabled")previous=power;
+  if(power!=="unknown")previous=power;
   if(power!=="unknown"&&Number.isInteger(status.wakeup))seenWakeup=status.wakeup;
   if(power!=="on"||status.blackout){
    if(timer!==null)cancel(timer);
@@ -95,6 +95,20 @@ function displayVersionGuard(loaded,reload,storage){
   reloading=true;reload();return false;
  };
 }
+// Cache only fonts that have been selected. A late load must not repaint
+// a different selection or wake a blacked-out panel.
+const loadedFonts=new Map();
+function loadDisplayFont(id,refresh){
+ if(!Object.hasOwn(wirelessFonts,id)||Object.hasOwn(dashboardFonts,id)||loadedFonts.has(id))return;
+ if(typeof FontFace==="undefined")return;
+ const face=new FontFace("ocd-"+id,'url("/fonts/'+id+'.woff2")');
+ loadedFonts.set(id,face);
+ face.load().then(ready=>{
+  document.fonts.add(ready);
+  refresh();
+ }).catch(()=>{loadedFonts.delete(id)});
+}
+
 function startDisplay(){
  let appearance=wirelessDefaults;
  const panel=document.getElementById("wireless-panel");
@@ -128,6 +142,7 @@ function startDisplay(){
    panel.style.setProperty("--text-glow",(next.text_color||wirelessDefaults.text_color)+"50");
   }
   appearance=next;
+  loadDisplayFont(next.font,()=>{if(appearance.font===next.font&&!panel.hidden)draw()});
   const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
   const line=nextLabel+(nextLevel?" "+nextLevel:"");
   const native_display=!nextLevel&&(nextLabel===status.native_display||

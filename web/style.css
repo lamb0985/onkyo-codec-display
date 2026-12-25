@@ -48,6 +48,9 @@
 .rz50 .indicator{position:absolute}
 .rz50 .lamp{display:block;width:100%;height:100%;color:#51615a}
 .rz50 .lamp:not(.lit){color:#50655a}
+#wireless-panel .lamp:not(.lit){color:var(--indicator-color,#a4edb3);opacity:var(--inactive-opacity,0)}
+#wireless-brightness{flex:1;min-width:0;accent-color:var(--purple)}
+#wireless-brightness-value{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 .rz50 .lamp svg{display:block;width:100%;height:100%;font-family:Arial,Helvetica,sans-serif;font-weight:bold}
 .rz50 .knockout{fill:#000}
 .display.rz50.blackout{background:#000;box-shadow:none}

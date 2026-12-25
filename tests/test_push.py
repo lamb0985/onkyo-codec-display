@@ -157,11 +157,11 @@ class TestPush(unittest.TestCase):
             avr=MockAVR()
             s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
             s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
-            m=Manager(s); m.update_wireless({"enabled":True,"mode":"info"})
+            m=Manager(s); m.update_wireless({"mode":"info"})
             stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
             try:
-                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.status["connected"]))
                 avr.menu=""; avr.push(avr.display())
                 self.assertTrue(wait_for(lambda:m.menu_busy))
                 avr.audio="IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,"
@@ -565,7 +565,7 @@ class TestPush(unittest.TestCase):
             avr.menu="Volume   -32.0"
             speakers={"FL","C","FR","SL","SR","SW","HL","HR"}
             s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
-            m=Manager(s);m.update_wireless({"enabled":True,"mode":"mirror","hide_volume":True})
+            m=Manager(s);m.update_wireless({"mode":"mirror","hide_volume":True})
             stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True)
             try:
@@ -607,7 +607,7 @@ class TestPush(unittest.TestCase):
     def test_partial_audio_does_not_drop_reconnecting_mirror(self):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.settings.update(paused=True)
-            m=Manager(s);m.update_wireless({"enabled":True,"mode":"mirror"})
+            m=Manager(s);m.update_wireless({"mode":"mirror"})
             m.status.update(connected=True,power="on",active="10")
             now=time.monotonic()
             m.handle_push("FLD566F6C756D652020202D33322E30",now,s.settings,s.inputs)
@@ -626,9 +626,9 @@ class TestPush(unittest.TestCase):
     def test_capture_passive_and_disconnect_recovery(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
             s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
-            m=Manager(s);m.update_wireless({"enabled":True,"mode":"info"})
+            m=Manager(s);m.update_wireless({"mode":"info"})
             stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
             try:

@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.37"
+VERSION = "0.2.38"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -524,17 +524,20 @@ def panel_indicators(status,standby_fallback=False):
     if status.get("muted") is True:flags.append("MUTING")
     return flags
 
-WIRELESS_DEFAULTS={"enabled":False,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
+WIRELESS_FONT_FILES=["roboto","open-sans","lato","montserrat","poppins","inter","oswald","bebas-neue","orbitron","rajdhani","audiowide","exo-2","share-tech-mono","space-mono","ubuntu-mono","ibm-plex-mono","roboto-mono","vt323","press-start-2p","fira-code"]
+WIRELESS_FONTS=("matrix","round","block","mono","sans",*WIRELESS_FONT_FILES)
+WIRELESS_DEFAULTS={"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
 
 def wireless_settings(changes,existing):
     """Merge one client edit. Only the server assigns its order and timestamp."""
-    if not isinstance(changes,dict) or not changes or changes.keys()-{"enabled","mode","font","wrap","hide_volume","text_color","indicator_color"}:
+    if not isinstance(changes,dict) or not changes or changes.keys()-{"inactive_brightness","mode","font","wrap","hide_volume","text_color","indicator_color"}:
         raise ValueError("Invalid wireless setting")
     result={**WIRELESS_DEFAULTS,**existing,**changes}
-    if type(result["enabled"]) is not bool: raise ValueError("Invalid wireless enable setting")
+    if type(result["inactive_brightness"]) is not int or not 0<=result["inactive_brightness"]<=100:
+        raise ValueError("Inactive icon brightness must be 0–100")
     if result["mode"] not in ("mirror","listening","codec","info"):
         raise ValueError("Invalid wireless mode")
-    if result["font"] not in ("matrix","round","block","mono","sans"):
+    if result["font"] not in WIRELESS_FONTS:
         raise ValueError("Invalid wireless font")
     for key in ("text_color","indicator_color"):
         if not isinstance(result[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",result[key]):
@@ -557,6 +560,10 @@ class Store:
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.wireless={**WIRELESS_DEFAULTS,**self.load("wireless.json",{})}
+        self.wireless.pop("enabled",None)  # obsolete; never change manual Pause
+        if self.wireless["font"] not in WIRELESS_FONTS: self.wireless["font"]="matrix"
+        brightness=self.wireless["inactive_brightness"]
+        if type(brightness) is not int or not 0<=brightness<=100: self.wireless["inactive_brightness"]=0
         for key in ("text_color","indicator_color"):
             if not isinstance(self.wireless[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",self.wireless[key]):
                 self.wireless[key]=WIRELESS_DEFAULTS[key]
@@ -906,17 +913,7 @@ class Manager:
         self.note("Paused; monitoring receiver updates","paused")
 
     def update_wireless(self,changes):
-        with self.store.lock:
-            before=self.store.wireless["enabled"]
-            updated=self.store.update_wireless(changes)
-            if before!=updated["enabled"]:
-                # Invalidate in-flight automatic writes without changing manual Pause.
-                self.control_generation+=1
-                self.original_transition=self.brief_display=self.brief_seen=None
-                self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
-                self.reset_observation()
-                self.state_changed()
-            return updated
+        return self.store.update_wireless(changes)
 
     def manual_work(self):
         return self.control_request is not None or self.pending_test is not None or not self.actions.empty() or (
@@ -1212,15 +1209,15 @@ class Manager:
             if usable_audio(fields) and not self.status.get("display") and self.blank_due is None and self.blank_retries>=2:
                 # A new signal can follow a long blank interval.
                 self.blank_retries=0; self.track_display("",now)
-            if self.store.wireless["enabled"]:
-                self.mode_readback=False
-                if usable_audio(fields) or (len(fields)>4 and pure_audio(fields[4])):
-                    self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
-                elif self.wireless_audio_retries<2 and self.wireless_audio_due is None:
-                    self.wireless_audio_due=now+MODE_VERIFY_INTERVAL
-            elif not usable_audio(fields) and now<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
+            pure=len(fields)>4 and pure_audio(fields[4])
+            self.mode_readback=False
+            if usable_audio(fields) or pure:
+                self.wireless_audio_due=None; self.wireless_audio_retries=0
+            elif now<self.mode_overlay_until and not settings["paused"]:
                 # Keep the last valid status through a bounded DSP transition.
                 return
+            elif self.wireless_audio_retries<2 and self.wireless_audio_due is None:
+                self.wireless_audio_due=now+MODE_VERIFY_INTERVAL
             previous_mode=reported_mode(self.status.get("panel_audio") or [])
             self.record_panel_audio(fields,now)
             if usable_audio(fields) and not settings["paused"] and settings["menu_protection"]:
@@ -1298,7 +1295,7 @@ class Manager:
             if muted is not None and self.status.get("muted") is not None and muted!=self.status["muted"]:
                 self.wake_pure(now,"Muting" if muted else "")
             self.status["muted"]=muted
-        if code=="LMD" and self.store.wireless["enabled"]:
+        if code=="LMD":
             self.wireless_audio_retries=0
             self.wireless_audio_due=now+MODE_VERIFY_INTERVAL if value not in ("11","N/A") else None
             # A mode notification alone carries no speaker information.
@@ -1556,7 +1553,7 @@ class Manager:
         with self.store.lock:
             cfg=self.store.snapshot(); generation=self.control_generation
         settings=cfg["settings"]
-        automatic_paused=settings["paused"] or self.store.wireless["enabled"]
+        automatic_paused=settings["paused"]
         if not settings["host"]:
             self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
         if r is None: r=Receiver(settings["host"],settings["port"])
@@ -1636,7 +1633,7 @@ class Manager:
             if pushed: self.track_display("",time.monotonic())
             else: self.status["display"]=""
         if automatic_paused and not self.manual_work():
-            self.note("Wireless display enabled; automatic naming paused" if self.store.wireless["enabled"] else "Paused; monitoring receiver updates","paused"); return
+            self.note("Paused; monitoring receiver updates","paused"); return
         if self.identity!=settings["host"] or (pushed and not self.transport_discovered):
             if self.identity!=settings["host"]:
                 self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation()
@@ -1880,7 +1877,7 @@ class Manager:
                     display=self.status.get("display","")
                     normal=self.mode_readback and self.pushed_display_normal(display,settings,self.store.snapshot()["inputs"])
                     self.mode_readback=False
-                    if (self.store.wireless["enabled"] and not self.power_off and (not display or (normal and not self.menu_busy)) and not pure_audio(self.status.get("listening_mode",""))):
+                    if (not self.power_off and (not display or (normal and not self.menu_busy)) and not pure_audio(self.status.get("listening_mode",""))):
                         self.wireless_audio_retries+=1
                         reply=transport.send("IFAQSTN")
                         self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
@@ -1930,7 +1927,7 @@ class Manager:
                 if transport and now-connected_at>10: retry_delay=0.5
                 # Retain the last known wireless frame briefly for presentation
                 # only. Never use it as a live guard or replay a failed command.
-                if not intentionally_closed and self.store.wireless["enabled"] and self.status.get("power")=="on":
+                if not intentionally_closed and self.status.get("power")=="on":
                     last=self.display_snapshot()
                     if last.get("power")=="on" and (last.get("display") or last.get("info")):
                         self.reconnect_display=(now+5,last)
@@ -1984,7 +1981,7 @@ class Manager:
             until,last=self.reconnect_display
             # An audio-only packet isn't a replacement for a still-missing FLD.
             same_input=status.get("active") in (None,last.get("active"))
-            if wireless["enabled"] and time.monotonic()<until and (power=="unknown" or
+            if time.monotonic()<until and (power=="unknown" or
                     (power=="on" and same_input and not self.status.get("display") and
                      not pure_audio(status.get("listening_mode","")))):
                 return {**last,"wireless":wireless,"reconnecting":True}
@@ -2189,6 +2186,9 @@ def handler(manager):
                           "/display.js":("display.js","application/javascript"),
                           "/vfd.js":("vfd.js","application/javascript"),
                           "/display.css":("display.css","text/css")})
+            # Serve only the bundled fonts, through the same authentication as /display.
+            if path.startswith("/fonts/") and path[7:] in (f"{font}.woff2" for font in WIRELESS_FONT_FILES):
+                return self.respond(200,(WEB/path[1:]).read_bytes(),"font/woff2")
             if path in files:
                 file,mime=files[path]
                 body=(WEB/file).read_bytes()

@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.38: run wireless display alongside automatic naming, with Pause/Resume controlling naming. Add adjustable inactive icon brightness and 25 locally available fonts fitted to the TX-RZ50 readout. Dot matrix remains the default.
+
 - 0.2.37: align the dashboard and wireless mirror to the TX-RZ50's 14-cell display. Show dim inactive indicators on the dashboard only, separate solid Dolby status marks from the FLD pixel pair, and use live audio, video, zone, sleep and network reports for indicator updates.
 
 - 0.2.36: use the photographed two-cell Dolby matrix in the readout and badges, add wireless text and indicator colors, and adjust wireless matrix proportions, slant, zero and dB. Show Surround for DD+ Game modes. Black out Pure Audio after three seconds of inactivity, waking on interaction. Scope template, factory and full-name resets to the selected mapping tab.

@@ -171,22 +171,26 @@ class TestOCD(unittest.TestCase):
         with patch.object(r,"send") as send, patch.object(r,"name",return_value="Atmos        "):
             r.rename("10","Atmos   ")
             send.assert_called_once_with("sNMCSLBD NMAtmos",write=True)
-    def test_wireless_pauses_only_automatic_renames(self):
+    def test_wireless_and_automatic_renames_work_together(self):
         with TemporaryDirectory() as td:
-            s=Store(Path(td));s.settings["host"]="test"
+            path=Path(td)
+            (path/"wireless.json").write_text('{"enabled":true,"font":"round","mode":"info"}')
+            s=Store(path);s.settings["host"]="test"
+            self.assertNotIn("enabled",s.wireless)
+            self.assertEqual((s.wireless["font"],s.wireless["mode"],s.wireless["inactive_brightness"]),("round","info",0))
             m=Manager(s);m.identity="test"
             r=MagicMock();r.name.return_value="Volume";r.display.return_value="Volume   -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-            m.update_wireless({"enabled":True})
-            m.poll(r);m.poll(r);r.rename.assert_not_called()
-            self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
-            self.assertFalse(s.settings["paused"])
             s.settings["paused"]=True
-            m.update_wireless({"enabled":False})
+            m.update_wireless({"mode":"codec"})
             m.poll(r);m.poll(r);r.rename.assert_not_called()
             self.assertTrue(s.settings["paused"])
+            self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
             s.settings["paused"]=False
-            m.poll(r);m.poll(r);r.rename.assert_called_once_with("10","Atmos")
+            m.poll(r)
+            m.update_wireless({"inactive_brightness":42,"font":"inter"})
+            m.poll(r);r.rename.assert_called_once_with("10","Atmos")
+            self.assertFalse(s.settings["paused"])
 
     def test_stable_rename_and_no_audio_leaves_name_unchanged(self):
         with TemporaryDirectory() as td:

@@ -30,7 +30,7 @@ class WirelessDisplayTest(unittest.TestCase):
             ("IFAN/A",set()),
         ]
         for mode in ("mirror","listening","codec","info"):
-            self.manager.update_wireless({"enabled":True,"mode":mode,"hide_volume":True})
+            self.manager.update_wireless({"mode":mode,"hide_volume":True})
             for packet,expected in cases:
                 with self.subTest(mode=mode,packet=packet):
                     wireless=self.push(packet)
@@ -45,7 +45,7 @@ class WirelessDisplayTest(unittest.TestCase):
         self.assertEqual(self.manager.snapshot()["status"]["panel_indicators"],[])
 
     def test_rz50_dts_capture_output_changes_on_both_panels(self):
-        self.manager.update_wireless({"enabled":True,"mode":"mirror"})
+        self.manager.update_wireless({"mode":"mirror"})
         self.push("PWR01"); self.push("SLI10")
         front={"HDMI","DTS","FL","FR","SW"}
         bed=front|{"C","SL","SR"}
@@ -94,7 +94,7 @@ class WirelessDisplayTest(unittest.TestCase):
 
     def test_pure_audio_blackout_and_interaction(self):
         from unittest.mock import patch
-        self.store.wireless.update(enabled=True,mode="codec")
+        self.store.wireless.update(mode="codec",inactive_brightness=100)
         with patch("app.time.monotonic",return_value=1) as clock:
             def send(message):
                 self.manager.handle_push(message,clock.return_value,self.store.settings,self.store.inputs)
@@ -121,7 +121,7 @@ class WirelessDisplayTest(unittest.TestCase):
             self.assertEqual(send("PWR00")["power"],"standby")
 
     def test_info_input_format_and_stop_fallback(self):
-        self.manager.update_wireless({"enabled":True,"mode":"info","hide_volume":True})
+        self.manager.update_wireless({"mode":"info","hide_volume":True})
         self.store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
         self.push("PWR01"); self.push("SLI10")
         for packet,expected in [

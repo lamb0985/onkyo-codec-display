@@ -106,11 +106,11 @@ Monitor the receiver's live front-panel readback, codec, listening mode and outp
 
 The listening-mode selector is filtered by the detected source; receiver configuration may further restrict available modes. OCD confirms the resulting mode and reports unconfirmed requests. Power On requires reachable network standby. Zone 2 and Zone 3 are not controlled.
 
-Use **Pause** to suspend automatic renaming without disconnecting monitoring, and **Resume** to re-enable it when Wireless Display is disabled. Live WebUI updates use streaming with a polling fallback.
+Use **Pause** to suspend automatic renaming without disconnecting monitoring, and **Resume** to re-enable it. Wireless Display works in either state. Live WebUI updates use streaming with a polling fallback.
 
 ### Wireless Display
 
-Enable **Enable wireless display** to suspend automatic input renaming and open the separate full-screen display at `/display`. Disable it to return to normal renaming, subject to the dashboard Pause setting.
+Choose **Open full screen** or visit `/display`. Automatic input naming can run at the same time.
 
 | Display mode | Readout |
 |---|---|
@@ -119,11 +119,11 @@ Enable **Enable wireless display** to suspend automatic input renaming and open 
 | Full audio codec | Saved audio-codec mapping |
 | INFO – Input format | Incoming audio format and source channel count, like the receiver's INFO screen |
 
-Full views fall back to input and volume when audio information is unavailable. The dashboard shows inactive indicators dimly; wireless hides them. Mirror uses the receiver’s 14-cell spacing. The small Dolby indicators are solid; the two-cell Dolby glyph in the text line is a dot pattern.
+Full views fall back to input and volume when audio information is unavailable. The dashboard shows inactive indicators dimly. On wireless, **Inactive icon brightness** defaults to zero (hidden); higher settings keep inactive icons dim without changing active icons. Mirror uses the receiver’s 14-cell spacing. The small Dolby indicators are solid; the two-cell Dolby glyph in the text line is a dot pattern.
 
 Speaker indicators follow the reported output layout, not the input channel count. Both two and four height channels share HL/HR. OCD leaves ambiguous positions unlit. A listening mode without an input format does not light a red codec logo.
 
-- Fonts: Dot matrix, Onkyo matrix, Block pixel, Studio mono and Clean sans.
+- 25 wireless fonts, bundled locally. Dot matrix is the default. Fonts fit the same 14-cell display; longer names scale down or wrap. See [font licenses](web/fonts/LICENSES.txt).
 - Separate text and indicator colors, with Reset colors. Red indicators retain their status color.
 - Onkyo-style rectangular pixels, unslashed zero and matching pixel Dolby symbols.
 - Word wrap can be disabled to scale the readout onto one line.

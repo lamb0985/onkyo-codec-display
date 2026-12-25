@@ -88,10 +88,12 @@ function panelMarkup(s,{dashboard=false}={}){
  if(s.blackout)return '<div class="display rz50 blackout"></div>';
  const online=s.connected&&s.power==="on";
  const active=new Set(online?(s.panel_indicators||[]):[]);
- const net=dashboard||rz50Cursors.some(([id])=>active.has(id));
+ const brightness=dashboard?0:Math.max(0,Math.min(100,Number(s.wireless?.inactive_brightness)||0));
+ const showInactive=dashboard||brightness>0;
+ const net=showInactive||rz50Cursors.some(([id])=>active.has(id));
  const lamp=([id,x,y,w,h,label=id])=>{
   const lit=active.has(id);
-  if(!lit&&!dashboard)return "";
+  if(!lit&&!showInactive)return "";
   const blink=lit&&(id==="MUTING"||s.panel_blink?.includes(id));
   const top=y-58;
   const rect="left:"+100*x/579+"%;top:"+100*top/68+"%;width:"+100*w/579+"%;height:"+100*h/68+"%;";
@@ -110,13 +112,15 @@ function panelMarkup(s,{dashboard=false}={}){
  // Keep control bytes out of HTML and provide readable fallback text.
  const cells=native?' data-cells="'+e(encodeURIComponent(text))+'"':"";
  const fallback=text.replaceAll(dolbyPair,"Dolby");
- return '<div class="display rz50"><div class="rz50-face"><div class="signal-lamps">'+rz50Strip.map(lamp).join("")+'</div>'+
+ const dim=brightness?' style="--inactive-opacity:'+brightness/300+'"':"";
+ return '<div class="display rz50"'+dim+'><div class="rz50-face"><div class="signal-lamps">'+rz50Strip.map(lamp).join("")+'</div>'+
   '<div class="speaker-lamps">'+speakers+'</div>'+(net?'<div class="net-cursors">'+rz50Cursors.map(lamp).join("")+'</div>':'')+
   '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'"'+cells+'>'+e(fallback)+'</pre></div></div>';
 }
 // The server owns wireless settings; opening a display never writes preferences.
-const wirelessFonts={matrix:"Dot matrix",round:"Onkyo matrix",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-const wirelessDefaults={enabled:false,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,text_color:"#a4edb3",indicator_color:"#a4edb3",revision:0};
+const dashboardFonts={matrix:"Dot matrix",round:"Onkyo matrix",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
+const wirelessFonts={...dashboardFonts,...{"roboto":"Roboto","open-sans":"Open Sans","lato":"Lato","montserrat":"Montserrat","poppins":"Poppins","inter":"Inter","oswald":"Oswald","bebas-neue":"Bebas Neue","orbitron":"Orbitron","rajdhani":"Rajdhani","audiowide":"Audiowide","exo-2":"Exo 2","share-tech-mono":"Share Tech Mono","space-mono":"Space Mono","ubuntu-mono":"Ubuntu Mono","ibm-plex-mono":"IBM Plex Mono","roboto-mono":"Roboto Mono","vt323":"VT323","press-start-2p":"Press Start 2P","fira-code":"Fira Code"}};
+const wirelessDefaults={inactive_brightness:0,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,text_color:"#a4edb3",indicator_color:"#a4edb3",revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror")return panelText(status);
  const mapped=status.labels?.[mode];

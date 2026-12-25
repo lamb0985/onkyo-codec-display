@@ -21,7 +21,7 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
    constructor(path){super();check(path==="/api/display/events","Wrong stream");events=this}
    close(){}
   };
-  sample.wireless={enabled:true,mode:"listening",font:"matrix",wrap:true,revision:1};
+  sample.wireless={inactive_brightness:0,mode:"listening",font:"matrix",wrap:true,revision:1};
   w.fetch=async path=>{
    check(path==="/api/display","Unexpected request: "+path);
    return {ok:true,json:async()=>sample};
@@ -103,6 +103,34 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   for(const id of ["SURR","FL","HDMI"])check(w.getComputedStyle(lamp(id)).color==="rgb(255, 169, 34)","Indicator color "+id);
   check(lamp("DOLBY").querySelector("path")&&lamp("SURR").querySelector("path")&&
     !lamp("DOLBY").querySelector("rect")&&!lamp("SURR").querySelector("rect"),"Status logos must be solid");
+  push({inactive_brightness:30});
+  check(Math.abs(Number(w.getComputedStyle(lamp("SBR")).opacity)-.1)<.001,"Dim icon brightness");
+  check(w.getComputedStyle(lamp("DOLBY")).opacity==="1","Active icon dimmed");
+  push({inactive_brightness:100});
+  check(Number(w.getComputedStyle(lamp("SBR")).opacity)<.34,"Inactive icons too bright");
+  push({inactive_brightness:0});
+  check(!lamp("SBR"),"Zero should hide unlit icons");
+  // Use the actual local font files, not a generic fallback, for the size check.
+  const fonts=w.eval("Object.keys(wirelessFonts)");
+  check(fonts.length===25,"Font catalog size");
+  const probe=d.createElement("canvas");
+  probe.style.cssText="position:fixed;left:0;top:0;visibility:hidden;width:439px;height:46px";
+  d.body.append(probe);
+  for(const id of fonts){
+   if(!["matrix","round","block","mono","sans"].includes(id)){
+    const bundled=new w.FontFace("ocd-"+id,'url("../web/fonts/'+id+'.woff2")');
+    d.fonts.add(await bundled.load());
+   }
+   w.drawVfd(probe,"H","",false,{font:id,receiverStyle:true,fixed:true});
+   const data=probe.getContext("2d").getImageData(0,0,probe.width,probe.height).data;
+   let top=probe.height,bottom=-1,left=probe.width,right=-1;
+   for(let i=3;i<data.length;i+=4)if(data[i]>32){
+    const x=((i-3)/4)%probe.width,y=Math.floor((i-3)/4/probe.width);
+    top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);
+   }
+   check(bottom-top+1>=.68*probe.height&&bottom-top+1<=.94*probe.height&&left>=.46*probe.width&&right<=.54*probe.width,"14-cell letter size: "+id);
+  }
+  probe.remove();
   const dash=d.createElement("div");
   dash.id="front-panel";
   dash.style.cssText="width:581px;position:absolute;top:0;left:0";
@@ -137,8 +165,7 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   sample.blackout=false;sample.display="Pure Audio";
   push({});check(d.querySelector("pre").textContent==="Pure Audio","Pure Audio wake");
   sample.pure_audio=false;
-  push({enabled:false});check(d.querySelector("#wireless-panel").hidden,"Disabled display still on");
-  push({enabled:true});check(!d.querySelector("#wireless-panel").hidden,"Wireless did not resume");
+  check(!d.querySelector("#wireless-panel").hidden,"Wireless did not resume");
   const net=d.createElement("div");
   net.innerHTML=w.panelMarkup({...sample,active:"2B",panel_indicators:["NET"]});
   check(!net.querySelector(".net-cursors"),"Unreported cursors");

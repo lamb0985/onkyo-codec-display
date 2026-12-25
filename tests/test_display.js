@@ -9,6 +9,9 @@ assert.equal(auto[1]+auto[3]/2,100+13.5*31);
 assert.ok(auto[1]+auto[3]<rz50Strip.find(([id])=>id==="MUTING")[1]);
 assert.equal(wirelessDefaults.mode,"mirror");
 assert.equal(wirelessDefaults.font,"matrix");
+assert.equal(Object.keys(wirelessFonts).length,25);
+assert.equal(wirelessDefaults.inactive_brightness,0);
+assert.equal(Object.keys(dashboardFonts).length,5);
 assert.equal(wirelessDefaults.wrap,true);
 for(const portrait of [false,true]){
  const label="Dolby Atmos / Dolby TrueHD";
@@ -40,12 +43,12 @@ for(const line of [info.native_display,pair+"Atmos/TrueHD",pair+" DD      5.1","
   assert.equal(marks.length,line.includes(pair)?44:0);
   if(marks.length){
    assert.ok(marks[0][2]<1);
-   assert.ok(Math.abs(marks[0][0]-line.indexOf(pair)*6)<.5);
+   assert.ok(Math.abs(marks[0][0]-(line.indexOf(pair)+1/7)*83*31/439)<.35);
   }
   if(font==="mono"||font==="sans"){
    assert.equal(letters.map(v=>v[0]).join(""),line.replace(pair,"").replaceAll(" ",""));
-   if(line.startsWith(pair+"Atmos"))assert.equal(letters[0][1],14.5);
-   if(line.startsWith(pair+" DD"))assert.equal(letters[0][1],20.5);
+   if(line.startsWith(pair+"Atmos"))assert.ok(Math.abs(letters[0][1]-2.5*83*31/439)<.01);
+   if(line.startsWith(pair+" DD"))assert.ok(Math.abs(letters[0][1]-3.5*83*31/439)<.01);
   }
  }
 }
@@ -165,8 +168,7 @@ const controller=displayController((view,s)=>events.push([view,s.display]),(call
 },()=>{pending=null});
 const send=(power,wakeup,display)=>controller({power,wakeup,display});
 send("on",0,"TV");assert.equal(events.at(-1)[0],"panel");
-controller({power:"on",wakeup:0,wireless:{enabled:false}});assert.equal(events.at(-1)[0],"black");
-controller({power:"on",wakeup:0,wireless:{enabled:true}});assert.equal(events.at(-1)[0],"panel");
+controller({power:"on",wakeup:0,wireless:{inactive_brightness:100}});assert.equal(events.at(-1)[0],"panel");
 send("standby",0);assert.equal(events.at(-1)[0],"black");
 send("on",1,"old");assert.equal(events.at(-1)[0],"splash");
 send("on",1,"new");assert.equal(events.at(-1)[0],"splash");
