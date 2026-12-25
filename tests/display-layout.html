@@ -104,12 +104,13 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   check(lamp("DOLBY").querySelector("path")&&lamp("SURR").querySelector("path")&&
     !lamp("DOLBY").querySelector("rect")&&!lamp("SURR").querySelector("rect"),"Status logos must be solid");
   const dash=d.createElement("div");
-  dash.style.cssText="width:579px;position:absolute;top:0;left:0";
+  dash.id="front-panel";
+  dash.style.cssText="width:581px;position:absolute;top:0;left:0";
   d.body.append(dash);
   dash.innerHTML=w.panelMarkup(sample,{dashboard:true});
   // The panel border is outside the coordinate system of the indicator strip.
   const face=dash.querySelector(".rz50-face").getBoundingClientRect();
-  check(face.width>0&&face.height>0,"Empty indicator strip");
+  check(Math.abs(face.width-579)<.1&&Math.abs(face.height-68)<.1,"Dashboard frame changed strip proportions");
   const slots={HL:[13,71],SBR:[53,110],HDMI:[134,58],DOLBY:[197,58],
    SURR:[287,58],"AUTO STBY":[496,58],MUTING:[551,58],CURSOR_UP:[552,81]};
   for(const [id,[x,y]] of Object.entries(slots)){
@@ -120,10 +121,11 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   }
   const auto=dash.querySelector('[data-indicator="AUTO STBY"]').getBoundingClientRect();
   const area=dash.querySelector(".display-center").getBoundingClientRect();
+  check(Math.abs(area.left-face.left-100)<.1&&Math.abs(area.width-439)<.1,"Readout cell boundaries");
   check(Math.abs(auto.left+auto.width/2-area.left-area.width*418.5/439)<.5,"AUTO STBY must center over cell 14");
   const speakers=[...dash.querySelectorAll(".speaker-lamps .lamp")].map(lamp=>lamp.dataset.indicator);
   check(speakers.join(" ")==="HL A B HR FL C FR SL SW SR SBL SBR","Speaker positions: "+speakers.join(" "));
-  check(!d.querySelector('[data-indicator="SBR"]'),"Dim indicators on wireless");
+  check(!d.querySelector('#wireless-panel [data-indicator="SBR"],#wireless-panel .lamp:not(.lit)'),"Dim indicators on wireless");
   dash.innerHTML=w.panelMarkup({...sample,blackout:true},{dashboard:true});
   check(!dash.querySelector(".lamp"),"Dim lamps in Pure Audio blackout");
   dash.remove();

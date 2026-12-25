@@ -54,7 +54,7 @@
 .rz50 .lamp.lit{color:var(--indicator-color,#a4edb3);filter:drop-shadow(0 0 .08cqw currentColor)}
 .rz50 .lamp.lit:is([data-indicator="DOLBY"],[data-indicator="DTS"],[data-indicator="MUTING"]){color:#ff4848;filter:drop-shadow(0 0 .08cqw #ff484880)}
 .rz50 .lamp.blink{animation:lamp-blink 1s step-end infinite}
-.rz50 .display-center{position:absolute;left:17.27%;width:75.82%;top:29.41%;height:67.65%;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);align-items:center}
+.rz50 .display-center{position:absolute;left:calc(100% * 100 / 579);width:calc(100% * 439 / 579);top:calc(100% * 20 / 68);height:calc(100% * 46 / 68);display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);align-items:center}
 .rz50 pre{position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%);white-space:pre;margin:0}
 .rz50 .vfd{display:block;width:100%;height:100%;min-height:0;min-width:0;filter:drop-shadow(0 0 .22cqw var(--text-glow,#6af99d50))}
 .panel-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}
