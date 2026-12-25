@@ -558,6 +558,66 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set();t.join(2);avr.close()
 
+    def test_paused_cold_start_and_external_disconnect_with_partial_audio(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            avr.audio="IFA,,,,Dolby Audio - Surr,5.1.4 ch,"
+            avr.menu="Volume   -32.0"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
+            m=Manager(s);m.update_wireless({"enabled":True,"mode":"mirror","hide_volume":True})
+            stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True)
+            try:
+                worker.start()
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="settling" and m.audio_retries==1))
+                for panel in (m.snapshot()["status"],m.display_snapshot()):
+                    self.assertEqual(panel["active"],"10")
+                    self.assertEqual(panel["native_display"],"Volume   -32.0")
+                    self.assertEqual(panel["volume_db"],"-32.0")
+                self.assertLess(avr.commands.index("FLDQSTN"),avr.commands.index("IFAQSTN"))
+                # The captured burst repeated the same incomplete IFA before FLD.
+                with avr.lock:
+                    avr.conn.sendall(frame(avr.audio)*5)
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.audio_retries==2))
+                self.assertLessEqual(avr.commands.count("IFAQSTN"),3)
+                self.assertEqual(avr.commands.count("FLDQSTN"),1)
+                m.set_capture(True)
+                with avr.lock: avr.conn.shutdown(socket.SHUT_RDWR)
+                self.assertTrue(wait_for(lambda:not m.status["connected"],1))
+                self.assertTrue(m.display_snapshot()["reconnecting"])
+                avr.menu="    \x12\x13 DSur   "
+                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="paused" and m.audio_retries==2))
+                for panel in (m.snapshot()["status"],m.display_snapshot()):
+                    self.assertEqual(panel["native_display"],avr.menu)
+                self.assertNotIn("reconnecting",m.display_snapshot())
+                self.assertTrue(m.snapshot()["status"]["capturing"])
+                self.assertLessEqual(avr.commands.count("IFAQSTN"),6)
+                self.assertEqual(avr.commands.count("FLDQSTN"),2)
+                self.assertFalse(any(c.startswith("sNMCSL") for c in avr.commands))
+                self.assertTrue(worker.is_alive())
+                self.assertTrue(s.settings["paused"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
+    def test_partial_audio_does_not_drop_reconnecting_mirror(self):
+        with TemporaryDirectory() as td:
+            s=Store(Path(td));s.settings.update(paused=True)
+            m=Manager(s);m.update_wireless({"enabled":True,"mode":"mirror"})
+            m.status.update(connected=True,power="on",active="10")
+            now=time.monotonic()
+            m.handle_push("FLD566F6C756D652020202D33322E30",now,s.settings,s.inputs)
+            m.reconnect_display=(now+5,m.display_snapshot())
+            m.status.update(active=None,display="",display_hex="")
+            m.audio_retries=1
+            for _ in range(5):
+                m.handle_push("IFA,,,,Dolby Audio - Surr,5.1.4 ch,",now,s.settings,s.inputs)
+                self.assertEqual(m.audio_retries,1)
+                self.assertEqual(m.display_snapshot()["native_display"],"Volume   -32.0")
+            m.handle_push("SLI01",now,s.settings,s.inputs)
+            self.assertNotIn("reconnecting",m.display_snapshot())
+            self.assertIsNone(m.reconnect_display)
+            self.assertEqual(m.status["display"],"")
+
     def test_capture_passive_and_disconnect_recovery(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()

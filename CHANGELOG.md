@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.34: show the active input and native front panel during paused startup and reconnect before audio confirmation. Bound retries for incomplete audio and retain the wireless readout briefly until a fresh display arrives.
+
 - 0.2.33: use saved wireless labels in both Full views, support the INFO volume overlay, and add passive FLD capture in Live Logs. Retry receiver disconnects with backoff and briefly retain the last wireless readout.
 
 - 0.2.32: add wireless INFO input format, an opt-in wireless display switch that suspends automatic naming, and input/volume fallback during signal loss. Render Dolby marks in Full modes and reload the wireless page once on version changes.

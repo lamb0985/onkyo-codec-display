@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.33"
+VERSION = "0.2.34"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -1093,7 +1093,7 @@ class Manager:
                 self.menu_busy=False
         elif code=="IFA":
             fields=value.split(",")
-            self.audio_retries=0
+            if usable_audio(fields): self.audio_retries=0
             if usable_audio(fields) and not self.status.get("display") and self.blank_due is None and self.blank_retries>=2:
                 # A new signal can follow a long blank interval.
                 self.blank_retries=0; self.track_display("",now)
@@ -1155,6 +1155,7 @@ class Manager:
                 self.note("Receiver standby; waiting for power-on update")
                 return
             if was_off:
+                self.audio_retries=0
                 self.menu_busy=False
                 self.status["active"]=None
                 if self.transport:
@@ -1450,6 +1451,15 @@ class Manager:
                     self.store.save("inputs.json",self.store.inputs)
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
+        # A paused monitor needs the physical line even with no source codec.
+        # Publish readbacks before IFA can defer this pass. Do not change the
+        # guarded naming path or treat a retained frame as a live readback.
+        if pushed and automatic_paused and not self.manual_work():
+            self.status.update(connected=True,active=active)
+            if first_display is None:
+                first_display=r.observed_display()
+                self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
+            self.state_changed()
         audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
         if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
             # Never rename based on a transient/incomplete signal.
@@ -1806,8 +1816,11 @@ class Manager:
         result={"power":power,"wakeup":wakeup}
         if self.reconnect_display:
             until,last=self.reconnect_display
+            # An audio-only packet isn't a replacement for a still-missing FLD.
+            same_input=status.get("active") in (None,last.get("active"))
             if wireless["enabled"] and time.monotonic()<until and (power=="unknown" or
-                    (power=="on" and not status.get("display") and not status.get("panel_audio"))):
+                    (power=="on" and same_input and not self.status.get("display") and
+                     not pure_audio(status.get("listening_mode","")))):
                 return {**last,"wireless":wireless,"reconnecting":True}
             self.reconnect_display=None
         if power!="on": return result
