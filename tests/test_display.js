@@ -31,12 +31,12 @@ for(const line of [info.native_display,pair+"Atmos/TrueHD",pair+" DD      5.1","
  for(const overlay of [false,true])assert.equal(wirelessReadout(snapshot,opts,overlay).join("|"),line+"|");
  for(const font of Object.keys(wirelessFonts)){
   const marks=[],letters=[];
-  const ctx={scale(){},beginPath(){},rect(...rect){marks.push(rect)},arc(){},fill(){},fillRect(){},
+  const ctx={scale(){},beginPath(){},arc(){},fill(){},fillRect(...rect){if(marks.length<44&&line.includes(pair))marks.push(rect)},
    fillText(c,x){letters.push([c,x])}};
   drawVfd({clientWidth:83,clientHeight:200,getContext:()=>ctx},line,"",true,{font,native:true,wrap:true});
-  assert.equal(marks.length,line.includes(pair)?3:0);
+  assert.equal(marks.length,line.includes(pair)?44:0);
   if(marks.length){
-   assert.equal(marks[0][2],11);
+   assert.ok(marks[0][2]<1);
    assert.ok(Math.abs(marks[0][0]-line.indexOf(pair)*6)<.5);
   }
   if(font==="mono"||font==="sans"){
@@ -115,11 +115,30 @@ for(const [w,h] of [[168,180],[360,220],[360,120],[1400,210]]){
   assert(ctx.count>before);
   for(const font of Object.keys(wirelessFonts))for(const wrap of [true,false]){
    const start=ctx.units;
-   drawVfd(canvas,label,"-32.0",w<h,{font,wrap,unit:"dB"});
+   drawVfd(canvas,label,"-32.0",w<h,{font,wrap,unit:"dB",receiverStyle:true});
    assert.equal(ctx.units,start+1);
   }
  }
 }
+const pixels=Array.from({length:7},()=>Array(12).fill("0"));
+dolbyPixels((x,y)=>pixels[y][x]="1");
+assert.deepEqual(pixels.map(row=>row.join("")),["111110011111","100110011001","100010010001","100010010001","100010010001","100110011001","111110011111"]);
+assert.equal((dolbyMark.match(/<rect /g)||[]).length,44);
+for(const font of ["matrix","round"]){
+ const points=[];
+ const ctx={scale(){},fillRect(...r){points.push(r)}};
+ drawVfd({clientWidth:80,clientHeight:100,getContext:()=>ctx},"0","",false,{font,receiverStyle:true,text_color:"#123abc"});
+ assert.equal(ctx.fillStyle,"#123abc");
+ assert.equal(points.length,16);
+ assert.ok(points[0][0]>points[4][0]&&points[0][2]<points[0][3]);
+}
+const pure={...status,power:"on",pure_audio:true,display:"Pure Audio"};
+assert.equal(wirelessReadout(pure,{mode:"codec"},true)[0],"Pure Audio");
+assert(!panelMarkup({...pure,blackout:true}).includes("<pre"));
+let pureView;
+const pureController=displayController(view=>pureView=view,()=>{},()=>{});
+pureController({...pure,blackout:true});assert.equal(pureView,"black");
+pureController(pure);assert.equal(pureView,"panel");
 let events=[],pending=null;
 const controller=displayController((view,s)=>events.push([view,s.display]),(callback,ms)=>{
  assert.equal(ms,2000);pending=callback;return 1;

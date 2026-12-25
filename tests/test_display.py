@@ -44,6 +44,45 @@ class WirelessDisplayTest(unittest.TestCase):
         self.push("PWR00")
         self.assertEqual(self.manager.snapshot()["status"]["panel_indicators"],[])
 
+    def test_dd_plus_game_indicators(self):
+        self.push("PWR01"); self.push("SLI10")
+        for mode in ("Game-RPG","Game-Action","Game-Rock","Game-Sports","DTS Neural:X"):
+            result=self.push(f"IFAHDMI 1,Dolby Digital Plus,48 kHz,5.1 ch,{mode},5.1.4 ch,")
+            self.assertIn("DOLBY",result["panel_indicators"])
+            self.assertIn("HL",result["panel_indicators"])
+            self.assertIn("HR",result["panel_indicators"])
+            self.assertEqual("SURR" in result["panel_indicators"],mode!="DTS Neural:X")
+            self.assertEqual("NEURAL:X" in result["panel_indicators"],mode=="DTS Neural:X")
+        self.assertNotIn("SURR",self.push("IFAHDMI 1,PCM,48 kHz,2.0 ch,Game-RPG,5.1.4 ch,")["panel_indicators"])
+
+    def test_pure_audio_blackout_and_interaction(self):
+        from unittest.mock import patch
+        self.store.wireless.update(enabled=True,mode="codec")
+        with patch("app.time.monotonic",return_value=1) as clock:
+            def send(message):
+                self.manager.handle_push(message,clock.return_value,self.store.settings,self.store.inputs)
+                return self.manager.display_snapshot()
+            send("PWR01"); send("SLI10")
+            send("IFAHDMI 1,PCM,48 kHz,2.0 ch,Stereo,2.0 ch,")
+            self.assertEqual(send("LMD11")["display"],"Pure Audio")
+            clock.return_value=3
+            send("IFAN/A"); send("IFAHDMI 1,PCM,48 kHz,2.0 ch,Pure Audio,2.0 ch,")
+            clock.return_value=4
+            for state in (send("FLD"+"20"*14),self.manager.snapshot()["status"]):
+                self.assertTrue(state["blackout"])
+                self.assertEqual(state["display"],"")
+                self.assertEqual(state["panel_indicators"],[])
+            self.assertEqual(self.manager.snapshot()["status"]["current_listening_mode"],"Pure Audio")
+            self.assertEqual(send("MVL65")["display"],"Volume   -31.5")
+            clock.return_value=6
+            self.assertEqual(send("FLD566F6C756D652020202D33322E30")["native_display"],"Volume   -32.0")
+            clock.return_value=9
+            self.assertTrue(send("FLD566F6C756D652020202D33322E30")["blackout"])
+            self.assertEqual(send("OSDUP")["display"],"Pure Audio")
+            self.assertFalse(send("IFAHDMI 1,PCM,48 kHz,2.0 ch,Stereo,2.0 ch,")["blackout"])
+            self.assertEqual(send("IFAHDMI 1,PCM,48 kHz,2.0 ch,Pure Audio,2.0 ch,")["display"],"Pure Audio")
+            self.assertEqual(send("PWR00")["power"],"standby")
+
     def test_info_input_format_and_stop_fallback(self):
         self.manager.update_wireless({"enabled":True,"mode":"info","hide_volume":True})
         self.store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")

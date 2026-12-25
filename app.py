@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.35"
+VERSION = "0.2.36"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -444,7 +444,8 @@ def panel_indicators(status,standby_fallback=False):
             elif c.endswith("pcm"): flags.append("PCM")
         elif m=="dolbyatmos": flags.append("DOLBY")
         elif m in ("dtsx","imaxdtsx"): flags.append("DTS")
-        if m.startswith(("dolbysurround","dolbyaudiosurr","dsur","dsthx","surr")):
+        if (m.startswith(("dolbysurround","dolbyaudiosurr","dsur","dsthx","surr")) or
+                (c=="dolbydigitalplus" and m in ("gameaction","gamerock","gamerpg","gamesports"))):
             flags.append("SURR")
         if "neuralx" in m or m.startswith(("nxthx","imaxnx")):
             flags.append("NEURAL:X")
@@ -463,11 +464,11 @@ def panel_indicators(status,standby_fallback=False):
             flags.append("CURSOR_"+direction)
     return flags
 
-WIRELESS_DEFAULTS={"enabled":False,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"revision":0,"updated_at_ms":0}
+WIRELESS_DEFAULTS={"enabled":False,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
 
 def wireless_settings(changes,existing):
     """Merge one client edit. Only the server assigns its order and timestamp."""
-    if not isinstance(changes,dict) or not changes or changes.keys()-{"enabled","mode","font","wrap","hide_volume"}:
+    if not isinstance(changes,dict) or not changes or changes.keys()-{"enabled","mode","font","wrap","hide_volume","text_color","indicator_color"}:
         raise ValueError("Invalid wireless setting")
     result={**WIRELESS_DEFAULTS,**existing,**changes}
     if type(result["enabled"]) is not bool: raise ValueError("Invalid wireless enable setting")
@@ -475,6 +476,10 @@ def wireless_settings(changes,existing):
         raise ValueError("Invalid wireless mode")
     if result["font"] not in ("matrix","round","block","mono","sans"):
         raise ValueError("Invalid wireless font")
+    for key in ("text_color","indicator_color"):
+        if not isinstance(result[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",result[key]):
+            raise ValueError("Use a six-digit hex color")
+        result[key]=result[key].lower()
     if type(result["hide_volume"]) is not bool: raise ValueError("Invalid hide volume setting")
     if type(result["wrap"]) is not bool:
         raise ValueError("Invalid wireless wrap")
@@ -492,6 +497,9 @@ class Store:
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.wireless={**WIRELESS_DEFAULTS,**self.load("wireless.json",{})}
+        for key in ("text_color","indicator_color"):
+            if not isinstance(self.wireless[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",self.wireless[key]):
+                self.wireless[key]=WIRELESS_DEFAULTS[key]
         self.profile=validate_profile(self.load("profile.json",{"icon":"initial","image":None}))
         self.inputs = self.load("inputs.json", {id: {"factory_name": factory, "original_name": None, "current_name": None, "last_applied_name": None, "enabled": True} for id, (_, factory) in SELECTORS.items()})
         self.mappings = self.load("mappings.json", DEFAULT_MAPS)
@@ -568,8 +576,9 @@ def valid_label(value, limit=10):
     return value.rstrip()
 
 def mapping_label(kind,name,label,limit):
-    # The UI retains full factory names, including those longer than the input field.
-    if label and FACTORY_NAMES[kind].get(name)==label: return label
+    # A full source or factory name is a display label, not a receiver write.
+    if label and label in (name,FACTORY_NAMES[kind].get(name),DEFAULT_MAPS[kind].get(name)):
+        return valid_label(label,512)
     return valid_label(label,limit)
 
 def receiver_alias(label,limit):
@@ -614,6 +623,7 @@ def wireless_label(value, mappings, kind):
     label=mapped(value,mappings[kind],kind)
     if not label: return ""
     # Only add the logo to known built-in Dolby labels. Custom text is literal.
+    if label==name: return label
     if name.startswith("Dolby ") and label in (FACTORY_NAMES[kind].get(name),DEFAULT_MAPS[kind].get(name)):
         return "\x12\x13 "+label
     return label
@@ -719,7 +729,7 @@ class PushReceiver(Receiver):
         changed=self.values.get(key)!=message
         if changed and key in ("SLI","LMD","IFV"): self.values.pop("IFA",None)
         self.values[key]=message
-        if notify and (changed or key=="OSD"):
+        if notify and (changed or key in ("OSD","DIF")):
             self.events.append(message)
 
     def observed(self,code):
@@ -798,6 +808,7 @@ class Manager:
         self.state_condition=threading.Condition(); self.state_revision=0
         self.capture_until=0
         self.reconnect_display=None
+        self.pure_until=None; self.pure_message=""; self.pure_raw=""
     def state_changed(self):
         with self.state_condition:
             self.state_revision+=1
@@ -944,6 +955,7 @@ class Manager:
                 self.log("Remote key delivery unconfirmed: "+command)
                 raise
             self.control_request=None
+            self.wake_pure(time.monotonic())
             if command.startswith("OSD"): self.show_cursor(command[3:],time.monotonic())
             if command.startswith("LMD"):
                 # The receiver chooses the next compatible mode, not OCD.
@@ -1071,7 +1083,31 @@ class Manager:
         name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or item.get("factory_name")
         return bool(name and normal_display(display,name,settings["display_width"]))
 
-    def record_panel_audio(self,fields):
+    def wake_pure(self,now,message="",raw=""):
+        if pure_audio(self.status.get("listening_mode","")):
+            self.pure_until=now+3
+            self.pure_message=message
+            self.pure_raw=raw
+
+    def enter_pure(self,now):
+        if not pure_audio(self.status.get("listening_mode","")):
+            self.status.update(listening_mode="Pure Audio",display="",display_hex="",volume_until=0)
+            self.wake_pure(now)
+        self.clear_mode_overlay()
+        self.blank_due=None; self.wireless_audio_due=None
+        self.event_due=None; self.reset_observation()
+
+    def record_panel_audio(self,fields,now=None):
+        mode=fields[4] if len(fields)>4 else ""
+        if pure_audio(mode):
+            self.enter_pure(time.monotonic() if now is None else now)
+        elif pure_audio(self.status.get("listening_mode","")):
+            if normalize(mode) in ("","na","none","unknown"): return
+            self.pure_until=None
+            self.status.update(display="",display_hex="")
+            self.blank_retries=0
+            if self.transport: self.transport.values.pop("FLD",None)
+
         # Only presentation uses partial reports. Source checks and writes
         # continue to require the live, complete receiver readings.
         self.status.update(panel_audio=fields,audio_format=fields[1] if len(fields)>1 else "",
@@ -1085,6 +1121,7 @@ class Manager:
     def _handle_push(self,message,now,settings,inputs):
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
+        if code in ("OSD","DIF"): self.wake_pure(now)
         if code=="OSD": self.show_cursor(value,now)
         if code in ("SLI","PWR"):
             self.wireless_audio_due=None; self.wireless_audio_retries=0
@@ -1099,7 +1136,11 @@ class Manager:
                 self.blank_due=None; self.blank_retries=0
                 self.status.update(display="",display_hex="")
                 self.audio_retries=0
-                self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="",control_result="")
+                if pure_audio(self.status.get("listening_mode","")):
+                    self.wake_pure(now)
+                    self.status.update(panel_audio=[],audio_format="",output_channels="",control_result="")
+                else:
+                    self.status.update(panel_audio=[],audio_format="",listening_mode="",output_channels="",control_result="")
             self.status["active"]=value.upper()
             if self.menu_busy and self.pushed_display_normal(self.status["display"],settings,inputs):
                 self.menu_busy=False
@@ -1118,7 +1159,7 @@ class Manager:
                 # Keep the last valid status through a bounded DSP transition.
                 return
             previous_mode=reported_mode(self.status.get("panel_audio") or [])
-            self.record_panel_audio(fields)
+            self.record_panel_audio(fields,now)
             if usable_audio(fields) and not settings["paused"] and settings["menu_protection"]:
                 mode=reported_mode(fields)
                 if mode in MODE_COMMANDS and mode!=previous_mode:
@@ -1127,7 +1168,13 @@ class Manager:
                         self.classify_mode_overlay(self.status["display"],now)
         elif code=="FLD":
             display=decode_display(value)
+            previous=self.status.get("display","")
             self.track_display(display,now,value)
+            if pure_audio(self.status.get("listening_mode","")):
+                self.blank_due=None
+                if display and display!=previous:
+                    self.wake_pure(now,display,value)
+                return
             standby=re.fullmatch(r"AUTO\s*ST(?:BY|ANDBY)\s*[:=]?\s*(ON|OFF)",display,re.I)
             if standby: self.status["auto_standby"]=standby[1].upper()=="ON"
             if settings["paused"] and not self.manual_work():
@@ -1157,6 +1204,7 @@ class Manager:
                 self.network_queried=False; self.transport_discovered=False
                 self.show_cursor("",now)
                 self.blank_due=None; self.blank_retries=0
+                self.pure_until=None
                 self.status.update(active=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None)
                 self.menu_busy=False
                 self.clear_mode_overlay()
@@ -1179,7 +1227,14 @@ class Manager:
                 self.volume_notice_until=now+3
                 self.classify_mode_overlay(self.status["display"],now)
             self.status["volume"]=value
-        elif code=="AMT": self.status["muted"]={"00":False,"01":True}.get(value)
+            if self.status.get("volume_until")==now+3:
+                level=volume_db(self.status)
+                self.wake_pure(now,"Volume   "+level if level else "")
+        elif code=="AMT":
+            muted={"00":False,"01":True}.get(value)
+            if muted is not None and self.status.get("muted") is not None and muted!=self.status["muted"]:
+                self.wake_pure(now,"Muting" if muted else "")
+            self.status["muted"]=muted
         if code=="LMD" and self.store.wireless["enabled"]:
             self.wireless_audio_retries=0
             self.wireless_audio_due=now+MODE_VERIFY_INTERVAL if value not in ("11","N/A") else None
@@ -1188,10 +1243,14 @@ class Manager:
             # indicators and metadata until a new valid report arrives.
             modes=[name for name,cmd in MODE_COMMANDS.items() if cmd==value]
             if modes:
+                if pure_audio(self.status.get("listening_mode","")):
+                    self.pure_until=None
+                    self.status.update(listening_mode="",display="",display_hex="",panel_audio=[])
+                    if self.transport: self.transport.values.pop("FLD",None)
                 self.start_mode_overlay(now,modes)
                 if self.menu_busy and self.classify_mode_overlay(self.status["display"],now): return
         if code=="LMD" and value=="11":
-            self.event_due=None; self.reset_observation()
+            self.enter_pure(now)
             self.note("Pure Audio; waiting for receiver updates","menu_protection"); return
         if code=="IFA" and pure_audio(self.status["listening_mode"]):
             self.blank_due=None; self.clear_mode_overlay()
@@ -1437,11 +1496,19 @@ class Manager:
         if r is None: r=Receiver(settings["host"],settings["port"])
         # Check the display first in push mode. Do not send status/name commands
         # while a known active input's display is occupied by a receiver menu.
-        first_display=None; observed_current=None
+        first_display=None; observed_current=None; audio=None
         pushed=isinstance(r,PushReceiver)
         if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
             first_display=r.observed_display()
             self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
+            if not first_display:
+                # Pure Audio can already be selected on startup. A blank
+                # display still blocks all writes, even if IFA is unavailable.
+                audio=r.observed("IFA")
+                fields=audio[3:].split(",")
+                if len(fields)>4 and pure_audio(fields[4]):
+                    self.record_panel_audio(fields)
+                    self.note("Pure Audio; display renaming suspended","menu_protection"); return
             active_known=self.status.get("active")
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
                 self.status["display"]=first_display
@@ -1471,7 +1538,7 @@ class Manager:
                 first_display=r.observed_display()
                 self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
             self.state_changed()
-        audio=r.observed("IFA") if pushed else r.send("IFAQSTN"); fields=audio[3:].split(",")
+        audio=audio or (r.observed("IFA") if pushed else r.send("IFAQSTN")); fields=audio[3:].split(",")
         if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
             # Never rename based on a transient/incomplete signal.
             if pushed: r.values.pop("IFA",None)
@@ -1483,7 +1550,9 @@ class Manager:
         # IFA replies to queries bypass the push handler. Publish each
         # reported field before incomplete audio can defer the next pass.
         self.record_panel_audio(fields)
-        if pushed and not usable_audio(fields) and not (len(fields)>4 and pure_audio(fields[4])) and self.audio_retries<2:
+        if pure_audio(self.status["listening_mode"]):
+            self.note("Pure Audio; display renaming suspended","menu_protection"); return
+        if pushed and not usable_audio(fields) and self.audio_retries<2:
             # A brief no-signal report may be the only push at playback stop.
             # Re-read IFA, never write from an incomplete report or poll idle.
             self.audio_retries+=1
@@ -1514,8 +1583,6 @@ class Manager:
                 self.pending_test=None; self.log("Test expired before the receiver was ready")
             pending=self.pending_test
             preview=copy.copy(self.preview)
-        if len(fields)>4 and pure_audio(fields[4]):
-            self.reset_observation(); self.note("Pure Audio; display renaming suspended","menu_protection"); return
         if active not in SELECTORS or active not in cfg["inputs"]:
             self.reset_observation(); self.note("Unsupported active input"); return
         item=cfg["inputs"][active]
@@ -1692,6 +1759,7 @@ class Manager:
                     self.network_queried=False; self.transport_discovered=False
                     self.blank_due=None; self.blank_retries=0; self.show_cursor("",now); self.audio_retries=0
                     self.wireless_audio_due=None; self.wireless_audio_retries=0
+                    self.pure_until=None
                     self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.clear_mode_overlay()
@@ -1716,7 +1784,7 @@ class Manager:
                 request=self.control_request
                 if request:
                     timeout=max(0.001,min(CONTROL_WAKE_INTERVAL,request.get("next_verify",0)-time.monotonic()))
-                for due in (self.overlay_due,self.blank_due,self.cursor_due,self.wireless_audio_due):
+                for due in (self.overlay_due,self.blank_due,self.cursor_due,self.wireless_audio_due,self.pure_until):
                     if due is not None: timeout=min(timeout,max(0.001,due-time.monotonic()))
                 if transport.receive(timeout):
                     for _ in range(63):
@@ -1729,6 +1797,8 @@ class Manager:
                 now=time.monotonic()
                 if self.control_request is not None:
                     if self.process_control(transport,settings): continue
+                if self.pure_until is not None and now>=self.pure_until:
+                    self.pure_until=None; self.state_changed()
                 if self.cursor_due is not None and now>=self.cursor_due:
                     self.show_cursor("",now); self.state_changed()
                 if self.blank_due is not None and now>=self.blank_due and not self.power_off:
@@ -1803,6 +1873,16 @@ class Manager:
         status=copy.deepcopy(self.status)
         status["volume_db"]=volume_db(status)
         status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
+        status["pure_audio"]=pure_audio(status.get("listening_mode",""))
+        status["blackout"]=status["pure_audio"] and (self.pure_until is None or time.monotonic()>=self.pure_until)
+        if status["pure_audio"]:
+            status["mirror_message"]=True
+            status["display"]="" if status["blackout"] else self.pure_message or "Pure Audio"
+            if status["blackout"]:
+                status["panel_indicators"]=[]; status["cursor"]=""
+            elif self.pure_raw:
+                status["native_display"]=decode_display(self.pure_raw,native=True)
+            return status
         item=self.store.inputs.get(status.get("active"),{})
         status["mirror_message"]=mirror_message(status,item,self.store.settings["display_width"])
         native=decode_display(status.get("display_hex"),native=True)
@@ -1839,6 +1919,7 @@ class Manager:
         if power!="on": return result
         result["version"]=VERSION
         result["wireless"]=wireless
+        result.update(pure_audio=status["pure_audio"],blackout=status["blackout"])
         if wireless.get("hide_volume") and wireless.get("mode") in ("listening","codec","info"):
             remaining=max(0,round((status.get("volume_until",0)-time.monotonic())*1000))
             if remaining:
@@ -1854,7 +1935,7 @@ class Manager:
         if codec=="Dolby Atmos" and "/" in raw:
             carrier=raw.split("/",1)[1].strip()
             codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
-        mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
+        mode="Pure Audio" if status["pure_audio"] else audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
         # Keep canonical metadata for clients; the two Full views use their
         # respective saved labels. INFO uses the source, never the DSP mode.
         result["labels"]={"codec":wireless_label(raw,mappings,"audio_codecs"),
@@ -1884,7 +1965,7 @@ class Manager:
             source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None
             status["mode_source"]=source
             status["listening_modes"]=list(compatible_modes(audio)) if source else []
-            status["current_listening_mode"]=reported_mode(audio) if audio else (canonical_name(status["listening_mode"],"listening_modes") or status["listening_mode"])
+            status["current_listening_mode"]="Pure Audio" if status["pure_audio"] else reported_mode(audio) if audio else (canonical_name(status["listening_mode"],"listening_modes") or status["listening_mode"])
             status["test_active"]=self.pending_test is not None or (self.preview is not None and self.preview["until"]>time.monotonic())
             status["test_cleanup"]=self.preview is not None and self.preview["until"]<=time.monotonic()
             status["test_pending"]=self.pending_test is not None
@@ -1893,7 +1974,7 @@ class Manager:
             status["control_inputs"]={id:(self.store.inputs.get(id,{}).get("original_name") or label) for id,label in self.control_inputs.items()}
             profile=self.store.profile
             avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
-            return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,"wireless":self.store.wireless.copy(),**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES}
+            return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,"wireless":self.store.wireless.copy(),**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES,"default_names":DEFAULT_MAPS}
 
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
@@ -2131,14 +2212,20 @@ def handler(manager):
                                 updated[kind][name]=mapping_label(kind,name,label,store.settings["name_limit"])
                         store.save("mappings.json",updated);store.mappings=updated
                         manager.control_generation+=1
-                    elif path=="/api/factory-mappings":
+                    elif path in ("/api/default-mappings","/api/factory-mappings","/api/source-mappings"):
+                        kind=data.get("kind")
+                        if not isinstance(kind,str) or kind not in DEFAULT_MAPS or set(data)!={"kind"}:
+                            raise ValueError("Select one mapping tab")
                         updated=copy.deepcopy(store.mappings)
-                        for kind,table in FACTORY_NAMES.items(): updated[kind].update(table)
+                        if path=="/api/source-mappings":
+                            updated[kind]={name:mapping_label(kind,name,name,store.settings["name_limit"])
+                                           for name in updated[kind]}
+                        else:
+                            names=(DEFAULT_MAPS if path=="/api/default-mappings" else FACTORY_NAMES)[kind]
+                            # Keep custom rows that have no corresponding template or factory name.
+                            updated[kind].update(names)
                         store.save("mappings.json",updated)
                         store.mappings=updated;manager.control_generation+=1
-                    elif path=="/api/default-mappings":
-                        store.mappings={"listening_modes":copy.deepcopy(DEFAULT_MODES),"audio_codecs":copy.deepcopy(DEFAULT_CODECS)}
-                        store.save("mappings.json",store.mappings);manager.control_generation+=1
                     elif path=="/api/import":
                         settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("original_name_seconds","show_display_type_briefly","display_type_seconds")},**data["settings"]},store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")

@@ -223,7 +223,7 @@ class AuthTest(unittest.TestCase):
                     self.assertEqual(call("/api/export","admin:admin")["mappings"]["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(Store(Path(temp)).mappings["listening_modes"]["Dolby Atmos"],glyph)
                     self.assertEqual(len(call("/api/state","admin:admin")["mappings"]["listening_modes"]),40)
-                    self.assertTrue(call("/api/default-mappings","admin:admin",{})["ok"])
+                    self.assertTrue(call("/api/default-mappings","admin:admin",{"kind":"listening_modes"})["ok"])
                     from app import DEFAULT_MAPS
                     self.assertEqual(call("/api/state","admin:admin")["mappings"],DEFAULT_MAPS)
                     with self.assertRaises(urllib.error.HTTPError) as error:

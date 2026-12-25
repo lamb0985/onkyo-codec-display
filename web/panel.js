@@ -32,8 +32,20 @@ const rz50Cursors=[
  ["CURSOR_UP",552,81,21,17,"Up cursor"],["CURSOR_DOWN",551,104,22,17,"Down cursor"]
 ];
 // RZ50 panel artwork in the diagram's coordinate system. No raster enlargement.
-const dolbyMark='<path fill-rule="evenodd" d="M.4 1.35h12.2v8.3H.4z M1.25 2.2v6.6h4.8V2.2z M6.95 2.2v6.6h4.8V2.2z"/>'+
- '<path d="M2.1 2.7c4.2 0 4.2 5.6 0 5.6zM10.9 2.7c-4.2 0-4.2 5.6 0 5.6z"/>';
+// Native FLD 12 13: two 5×7 cells, with only the inner corner pixels lit.
+const dolbyCells=["7f4141637f","7f6341417f"];
+function dolbyPixels(draw){
+ dolbyCells.forEach((cell,i)=>{
+  for(let x=0;x<5;x++){
+   const bits=parseInt(cell.slice(x*2,x*2+2),16);
+   for(let y=0;y<7;y++)if(bits&(1<<y))draw(i*7+x,y);
+  }
+ });
+}
+let dolbyMark="";
+dolbyPixels((x,y)=>{
+ dolbyMark+='<rect x="'+(x+.55)+'" y="'+(y*1.32+1)+'" width=".91" height="1.18"/>';
+});
 const dtsMark='<path fill-rule="evenodd" d="M4.55 1.45Q4.55 .65 5.35 .65h2.25v2.92h1.48V2.26l3.18-1.25v2.56h1.11v.76h-1.11v2.35q0 1.05 1.1 1.05h1.24c1.5 0 .35-1.15-.26-1.8-1.13-1.22-.35-2.36 1.13-2.36h3.67v.78h-.82c-1.63 0-.08 1.28.48 1.88 1.15 1.21.21 2.4-.89 2.4h-6.24q-2.59 0-2.59-2.28V4.33H7.6v3.4q0 .9-.9.9H3.98C-1.02 8.63-.94 3.57 3.98 3.57h.57z M4.55 4.34c-2.25 0-2.25 3.43-.34 3.43q.34 0 .34-.33z"/>';
 const rz50Icons={
  HEADPHONES:'<path fill="none" stroke="currentColor" stroke-width="1.15" d="M1.8 8.9V6.6a5.7 5.7 0 0 1 11.4 0v2.3"/><rect x="1" y="6.4" width="2.1" height="3.9" rx=".65"/><rect x="11.9" y="6.4" width="2.1" height="3.9" rx=".65"/>',
@@ -75,6 +87,7 @@ function readoutUnit(text,level){
  return /[+\-−]\d{1,2}\.\d$/.test(text)?"dB":"";
 }
 function panelMarkup(s){
+ if(s.blackout)return '<div class="display rz50 blackout"></div>';
  const online=s.connected&&s.power==="on";
  const active=new Set(online?(s.panel_indicators||[]):[]);
  const net=online&&rz50Cursors.some(([id])=>active.has(id));
@@ -103,8 +116,8 @@ function panelMarkup(s){
   '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'"'+cells+'>'+e(fallback)+'</pre></div></div>';
 }
 // The server owns wireless settings; opening a display never writes preferences.
-const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-const wirelessDefaults={enabled:false,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
+const wirelessFonts={matrix:"Dot matrix",round:"Onkyo matrix",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
+const wirelessDefaults={enabled:false,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,text_color:"#a4edb3",indicator_color:"#a4edb3",revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror")return panelText(status);
  const mapped=status.labels?.[mode];

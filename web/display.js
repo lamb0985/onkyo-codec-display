@@ -9,11 +9,12 @@ function displayController(show,delay=setTimeout,cancel=clearTimeout){
     (seenWakeup!==null&&status.wakeup>seenWakeup));
   if(power!=="unknown"&&power!=="disabled")previous=power;
   if(power!=="unknown"&&Number.isInteger(status.wakeup))seenWakeup=status.wakeup;
-  if(power!=="on"){
+  if(power!=="on"||status.blackout){
    if(timer!==null)cancel(timer);
    timer=null;show("black",status);return;
   }
-  if(boot){
+  if(status.pure_audio&&timer!==null){cancel(timer);timer=null}
+  if(boot&&!status.pure_audio){
    if(timer!==null)cancel(timer);
    show("splash",status);
    timer=delay(()=>{timer=null;show("panel",latest)},2000);
@@ -42,6 +43,7 @@ function splashWaves(canvas){
 }
 
 function wirelessReadout(status,appearance,overlay){
+ if(status.pure_audio)return [panelText(status),""];
  const mode=appearance.mode;
  const fallback=status.fallback||panelText(status);
  if(mode==="mirror")return [status.native_display||status.mirror_message?panelText(status):fallback,""];
@@ -106,7 +108,7 @@ function startDisplay(){
    const face=panel.querySelector(".rz50");
    face.classList.toggle("multiline",rows.length>1);
    face.style.setProperty("--lines",rows.length);
-   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native});
+   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native,receiverStyle:true});
   }
  }
  let storage;
@@ -118,7 +120,12 @@ function startDisplay(){
   if(view==="splash"){draw();return}
   if(view!=="panel")return;
   const next=status.wireless||wirelessDefaults;
-  const changed=appearance.font!==next.font||appearance.wrap!==next.wrap;
+  const changed=appearance.font!==next.font||appearance.wrap!==next.wrap||
+    appearance.text_color!==next.text_color||appearance.indicator_color!==next.indicator_color;
+  if(changed||wasHidden){
+   panel.style.setProperty("--indicator-color",next.indicator_color||wirelessDefaults.indicator_color);
+   panel.style.setProperty("--text-glow",(next.text_color||wirelessDefaults.text_color)+"50");
+  }
   appearance=next;
   const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
   const line=nextLabel+(nextLevel?" "+nextLevel:"");

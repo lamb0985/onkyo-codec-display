@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.36: use the photographed two-cell Dolby matrix in the readout and badges, add wireless text and indicator colors, and adjust wireless matrix proportions, slant, zero and dB. Show Surround for DD+ Game modes. Black out Pure Audio after three seconds of inactivity, waking on interaction. Scope template, factory and full-name resets to the selected mapping tab.
+
 - 0.2.35: show the reported output speakers and listening-mode indicators on both displays during incomplete audio retries, independently of the wireless label and input channel count.
 
 - 0.2.34: show the active input and native front panel during paused startup and reconnect before audio confirmation. Bound retries for incomplete audio and retain the wireless readout briefly until a fresh display arrives.

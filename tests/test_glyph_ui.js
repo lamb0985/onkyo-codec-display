@@ -7,6 +7,19 @@ vm.runInContext(fs.readFileSync("web/panel.js","utf8")+"\n"+source.split("functi
 assert.equal(displayText(String.fromCharCode(18,19)+" Atmos"),"DD Atmos");
 assert.equal(displayText("[DD] Atmos"),"[DD] Atmos");
 `,context);
+vm.runInContext("(async()=>{\n"+source.slice(source.indexOf("async function resetMapping("),source.indexOf("function render(){if(!state)return;"))+`
+ const drafts={listening_modes:new Map([["mode","one"]]),audio_codecs:new Map([["codec","two"]])};
+ let confirmed,request;
+ function confirm(){return true}
+ function post(path,data){request=[path,data.kind];return new Promise(resolve=>confirmed=resolve)}
+ function render(){}
+ const result=resetMapping("listening_modes","source-mappings","full names");
+ assert.equal(request.join(":"),"source-mappings:listening_modes");
+ confirmed(true);await result;
+ assert.equal(drafts.listening_modes.size,0);
+ assert.equal(drafts.audio_codecs.get("codec"),"two");
+})()
+`,context).catch(err=>{console.error(err);process.exitCode=1});
 console.log("PASS: unsafe glyph insertion removed; legacy readback safely rendered");
 
 vm.runInContext(`
@@ -28,7 +41,7 @@ assert(mappingView.indexOf('save-map') < mappingView.indexOf('delete-map'));
 assert(!source.includes('Add Padding to Names'));
 assert(!source.includes('add_padding'));
 assert(mappingView.includes('Save All Changes</button>'));
-assert(mappingView.includes('Restore Defaults</button>'));
+for(const text of ["Reset to Default","Reset to Factory Name","Reset to ","Default Name","Listening Mode","Codec"])assert(mappingView.includes(text));
 console.log("PASS: mapping controls and cross-category drafts");
 
 assert(source.includes("s.test_active"));

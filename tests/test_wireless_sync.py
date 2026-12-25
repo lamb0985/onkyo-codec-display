@@ -41,11 +41,22 @@ class WirelessSyncTests(unittest.TestCase):
                 post({"enabled":False},phone,path="/api/fld-capture")
                 self.assertFalse(manager.snapshot()["status"]["capturing"])
                 store.mappings["audio_codecs"]["Custom"]="Mine"
-                post({},phone,path="/api/factory-mappings")
-                self.assertEqual(store.mappings["listening_modes"]["All Channel Stereo"],"AllCh Stereo")
-                self.assertEqual(store.mappings["audio_codecs"]["Custom"],"Mine")
-                post({},phone,path="/api/default-mappings")
-                self.assertNotIn("Custom",store.mappings["audio_codecs"])
+                for source in ("default","factory","source"):
+                    path="/api/"+source+"-mappings"
+                    for bad in ({},{"kind":"both"},{"kind":["audio_codecs"]}):
+                        post(bad,phone,path=path,expected=400)
+                    for kind,other in (("listening_modes","audio_codecs"),("audio_codecs","listening_modes")):
+                        before=store.mappings[other].copy()
+                        post({"kind":kind},phone,path=path)
+                        self.assertEqual(store.mappings[other],before)
+                        selected=store.mappings[kind]
+                        if source=="source":
+                            self.assertEqual(selected,{key:key for key in selected})
+                        else:
+                            names=manager.snapshot()[source+"_names"][kind]
+                            self.assertEqual({name:selected[name] for name in names},names)
+                            self.assertEqual(store.mappings["audio_codecs"]["Custom"],"Mine")
+                self.assertEqual(Store(Path(directory)).mappings,store.mappings)
                 self.assertNotEqual(phone,screen)
                 display.request("GET","/api/display/events",headers={"Cookie":screen})
                 stream=display.getresponse()
@@ -56,14 +67,14 @@ class WirelessSyncTests(unittest.TestCase):
                     self.assertEqual(stream.readline(),b"\n")
                     return snapshot
                 self.assertEqual(receive()["wireless"]["mode"],"mirror")
-                for change in ({"mode":"listening"},{"font":"round","wrap":False},{"mode":"codec"}):
+                for change in ({"mode":"listening"},{"font":"round","wrap":False},{"mode":"codec"},{"text_color":"#112233","indicator_color":"#123456"}):
                     latest=post(change,phone)[0]["wireless"]
                     self.assertEqual(receive()["wireless"],latest)
-                self.assertEqual(latest["revision"],3)
+                self.assertEqual(latest["revision"],4)
                 self.assertGreater(latest["updated_at_ms"],0)
                 self.assertEqual((latest["mode"],latest["font"],latest["wrap"]),("codec","round",False))
                 self.assertEqual(post({"mode":"codec"},phone)[0]["wireless"],latest)
-                for invalid in ({"enabled":1},{"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{}):
+                for invalid in ({"enabled":1},{"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{"text_color":"#123"},{"indicator_color":"red"},{"text_color":None},{}):
                     post(invalid,phone,expected=400)
                 self.assertEqual(manager.snapshot()["wireless"],latest)
                 latest=post({"hide_volume":True},phone)[0]["wireless"]
