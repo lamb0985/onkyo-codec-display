@@ -55,15 +55,34 @@ function drawTextRows(ctx,rows,w,h,font,unit){
  });
 }
 
-function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit=""}={}){
+// Two cell advances, with the same outer margins as two adjacent letters.
+// Match the panel's double-D proportions without relying on a system glyph.
+function drawDolbyPair(ctx,x,y,pitch){
+ const scale=11*pitch/12.2;
+ const left=x+.4*scale,top=y+.35*scale;
+ ctx.beginPath();
+ ctx.rect(left,top,12.2*scale,8.3*scale);
+ for(const offset of [.85,6.55])ctx.rect(left+offset*scale,top+.85*scale,4.8*scale,6.6*scale);
+ ctx.fill("evenodd");
+ for(const [offset,direction] of [[1.7,1],[10.5,-1]]){
+  const center=left+offset*scale;
+  ctx.beginPath();
+  ctx.arc(center,top+4.15*scale,2.8*scale,-Math.PI/2,Math.PI/2,direction<0);
+  ctx.fill();
+ }
+}
+
+function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false}={}){
  const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
  const d=Math.min(4,window.devicePixelRatio||1);
  canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
  const ctx=canvas.getContext("2d");
  ctx.scale(canvas.width/w,canvas.height/h);ctx.fillStyle="#a4edb3";
- const rows=vfdRows(label,volume,portrait,wrap);
- if(font==="mono"||font==="sans")return drawTextRows(ctx,rows,w,h,font,unit);
+ native=native||label.includes(dolbyPair);
+ const rows=vfdRows(label,volume,portrait,wrap&&!native);
+ const plain=font==="mono"||font==="sans";
+ if(plain&&!native)return drawTextRows(ctx,rows,w,h,font,unit);
  const widths=rows.map(line=>Array.from(line).length*6-1);
  const wide=Math.max(1,...widths.slice(0,-1),widths.at(-1)+(unit?6:0));
  const pitch=Math.min(w/wide,h/(rows.length*10-2));
@@ -74,9 +93,15 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit=""}=
   const y0=Math.max(0,(h-(rows.length*10-2)*pitch)/2)+row*10*pitch;
   chars.forEach((c,i)=>{
    const pattern=vfdFont[c],x=x0+i*6*pitch;
-   if(!pattern){
+   if(c==="\x12"&&chars[i+1]==="\x13"){
+    drawDolbyPair(ctx,x,y0,pitch);
+    return;
+   }
+   if(c==="\x13"&&chars[i-1]==="\x12")return;
+   if(c===" ")return;
+   if(plain||!pattern){
     // Keep user-defined non-ASCII input glyphs readable instead of replacing them.
-    ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.font=(pitch*6)+"px "+(font==="sans"?"system-ui,sans-serif":"monospace");ctx.textAlign="center";ctx.textBaseline="middle";
     ctx.fillText(c,x+pitch*2.5,y0+pitch*3.5,5*pitch);
     return;
    }

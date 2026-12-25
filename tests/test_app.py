@@ -1,7 +1,7 @@
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from app import FACTORY_NAMES, PREVIOUS_DEFAULT_MAPS, Store, desired_label, normal_display, valid_label, validate_settings, DEFAULT_SETTINGS, DEFAULT_MODES, DEFAULT_CODECS, Receiver, Manager, LEGACY_MAPS, DEFAULT_MAPS, mapped, safe_legacy_label
+from app import receiver_alias, FACTORY_NAMES, PREVIOUS_DEFAULT_MAPS, Store, desired_label, normal_display, valid_label, validate_settings, DEFAULT_SETTINGS, DEFAULT_MODES, DEFAULT_CODECS, Receiver, Manager, LEGACY_MAPS, DEFAULT_MAPS, mapped, safe_legacy_label
 from unittest.mock import patch, MagicMock
 
 class TestOCD(unittest.TestCase):
@@ -89,6 +89,13 @@ class TestOCD(unittest.TestCase):
         for name in DEFAULT_MODES.values():self.assertEqual(valid_label(name,9),name)
         for name in DEFAULT_CODECS.values():self.assertEqual(valid_label(name,9),name)
         with self.assertRaises(ValueError):valid_label("12345678901")
+    def test_automatic_aliases_are_ascii_only(self):
+        self.assertEqual(receiver_alias("0123456789",10),"012345678")
+        self.assertEqual(receiver_alias("Atmos",4),"Atmo")
+        self.assertEqual(receiver_alias("DꓷAtmos",9),"DDAtmos")
+        for unsafe in ("\x12\x13 Atmos","Atmos\n","😀","é"):
+            self.assertIsNone(receiver_alias(unsafe,10))
+
     def test_printable_unicode_and_byte_limit(self):
         self.assertEqual(valid_label("[DD] Atmos"),"[DD] Atmos")
         for value in ("◗◖","◗◖DD","DꓷAtmos","DԀAtmos","😀"):

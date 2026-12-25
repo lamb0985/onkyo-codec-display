@@ -43,8 +43,9 @@ function splashWaves(canvas){
 
 function wirelessReadout(status,appearance,overlay){
  const mode=appearance.mode;
+ if(mode==="mirror")return [panelText(status),""];
  if(!appearance.hide_volume){
-  return [wirelessText(status,mode),mode==="mirror"||status.mirror_message||!status[mode]?"":String(status.volume_db??"")];
+  return [wirelessText(status,mode),status.mirror_message||!status[mode]?"":String(status.volume_db??"")];
  }
  const display=status.display||"";
  const volumeMessage=/^(?:vol(?:ume)?\s*)?[+\-−]?\d{1,3}(?:\.\d)?(?:\s*dB)?$/i.test(display.trim())||/^vol(?:ume)?\b/i.test(display);
@@ -52,14 +53,14 @@ function wirelessReadout(status,appearance,overlay){
  const input=display.replace(/\s*[+\-−]\d{1,3}\.\d(?:\s*dB)?\s*$/i,"").trim();
  const name=(!volumeMessage&&input)||status.volume_input||"";
  if(overlay)return [name,String(status.volume_db??"")];
- if(mode!=="mirror"&&status[mode])return [wirelessText({...status,mirror_message:false},mode),""];
+ if(status[mode])return [wirelessText({...status,mirror_message:false},mode),""];
  return [name||"—",""];
 }
 function volumeOverlay(render,delay=setTimeout,cancel=clearTimeout){
  let timer;
  return (view,status)=>{
   cancel(timer);
-  const ms=view==="panel"&&status.wireless?.hide_volume?status.volume_ms:0;
+  const ms=view==="panel"&&status.wireless?.mode!=="mirror"&&status.wireless?.hide_volume?status.volume_ms:0;
   render(view,status,ms>0);
   if(ms>0)timer=delay(()=>render(view,status,false),ms);
  };
@@ -68,16 +69,16 @@ function startDisplay(){
  let appearance=wirelessDefaults;
  const panel=document.getElementById("wireless-panel");
  const splash=document.getElementById("wireless-splash");
- let label="",level="",unit="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
+ let native=false,label="",level="",unit="",lastMarkup="",stream=null,lastEvent=0,request=0,lock=null;
  function draw(){
   if(!splash.hidden)splashWaves(splash.querySelector("canvas"));
   if(!panel.hidden){
    const portrait=innerWidth<=innerHeight;
-   const rows=vfdRows(label,level,portrait,appearance.wrap);
+   const rows=vfdRows(label,level,portrait,appearance.wrap&&!native);
    const face=panel.querySelector(".rz50");
    face.classList.toggle("multiline",rows.length>1);
    face.style.setProperty("--lines",rows.length);
-   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit});
+   drawVfd(panel.querySelector(".vfd"),label,level,portrait,{...appearance,unit,native});
   }
  }
  const receive=displayController(volumeOverlay((view,status,overlay)=>{
@@ -89,12 +90,15 @@ function startDisplay(){
   const changed=appearance.font!==next.font||appearance.wrap!==next.wrap;
   appearance=next;
   const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
-  const markup=panelMarkup({...status,display:nextLabel+(nextLevel?" "+nextLevel:"")});
+  const line=nextLabel+(nextLevel?" "+nextLevel:"");
+  const native_display=!nextLevel&&nextLabel===status.native_display?nextLabel:"";
+  const markup=panelMarkup({...status,display:line,native_display});
   if(!wasHidden&&!changed&&markup===lastMarkup)return;
   label=nextLabel;level=nextLevel;
   if(markup!==lastMarkup){
    panel.innerHTML=markup;
-   unit=panel.querySelector("pre").dataset.unit;
+   const readout=panel.querySelector("pre");
+   unit=readout.dataset.unit;native=!!readout.dataset.cells;
    const canvas=document.createElement("canvas");
    canvas.className="vfd";canvas.setAttribute("aria-hidden","true");
    panel.querySelector(".display-center").append(canvas);

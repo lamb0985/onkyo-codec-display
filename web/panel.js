@@ -1,10 +1,10 @@
 const displayText=v=>String(v??"").replaceAll("\x12\x13","DD").replace(/[\x12\x13]/g,"?");
-// FLD uses the native Dolby pair in INFO; do not rewrite user's input names.
+// Native FLD is a cell sequence, not a canonical mode name. Only legacy
+// input-name fields use displayText's printable DD substitution.
+const dolbyPair="\x12\x13";
 function panelText(status){
- const value=status.display||"—";
- if(status.mirror_message===false)return displayText(value);
- return displayText(value.replace(/^(?:\x12\x13|DD\s+)\s*(Atmos|DSurr?|Surr|Surround)(?=$|\s)/i,
-  (_,mode)=>/^atmos$/i.test(mode)?"Dolby Atmos":"Dolby Surround"));
+ const value=status.native_display||status.display||"—";
+ return value.includes(dolbyPair)?value:displayText(value);
 }
 const escapeHTML=v=>displayText(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const e=escapeHTML;
@@ -68,6 +68,7 @@ function rz50Artwork(id,w,h,label){
  return '<svg aria-hidden="true" viewBox="0 0 '+w+' '+h+'" fill="currentColor" text-anchor="middle">'+face+'</svg>';
 }
 function readoutUnit(text,level){
+ text=text.trimEnd();
  // Signed FLD levels can run directly against a nine-byte input name.
  if(/\d\s*dB$/i.test(text))return "";
  if(level!=="Min" && level!=null && level!=="" && Number.isFinite(Number(level)) && text.endsWith(String(level)))return "dB";
@@ -91,10 +92,15 @@ function panelMarkup(s){
   if(active.has("A")||active.has("B"))return lamp(["A",36,73,7,7])+lamp(["B",43,73,7,7]);
   return lamp(slot);
  }).join("");
- const text=s.connected&&s.power!=="standby"?panelText(s):"—";
+ const onlineText=s.connected&&s.power!=="standby";
+ const text=onlineText?panelText(s):"—";
+ const native=onlineText&&(!!s.native_display||text.includes(dolbyPair));
+ // Keep control bytes out of HTML and provide readable fallback text.
+ const cells=native?' data-cells="'+e(encodeURIComponent(text))+'"':"";
+ const fallback=text.replaceAll(dolbyPair,"Dolby");
  return '<div class="display rz50"><div class="rz50-face"><div class="signal-lamps">'+rz50Strip.map(lamp).join("")+'</div>'+
   '<div class="speaker-lamps">'+speakers+'</div>'+(net?'<div class="net-cursors">'+rz50Cursors.map(lamp).join("")+'</div>':'')+
-  '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'">'+e(text)+'</pre></div></div>';
+  '</div><div class="display-center"><pre data-unit="'+readoutUnit(text,s.volume_db)+'"'+cells+'>'+e(fallback)+'</pre></div></div>';
 }
 // The server owns wireless settings; opening a display never writes preferences.
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};

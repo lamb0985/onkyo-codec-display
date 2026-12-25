@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.30"
+VERSION = "0.2.31"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -546,14 +546,21 @@ def mapping_label(kind,name,label,limit):
     return valid_label(label,limit)
 
 def receiver_alias(label,limit):
-    return label.encode("utf-8")[:min(limit,9)].decode("utf-8","ignore").rstrip()
+    # Automatic writes only. Never send FLD control bytes or rewrite saved mappings.
+    label=label.replace("◗◖","DD").replace("Dꓷ","DD").replace("DԀ","DD")
+    if not label.isascii() or not label.isprintable(): return None
+    return label[:min(limit,9)].rstrip() or None
 
-def decode_display(value):
-    # FLD is hex-encoded UTF-8. Keep real Unicode and the receiver's Dolby
-    # bytes intact; interpret them only when painting the panel.
-    try: data=bytes.fromhex(value)
-    except ValueError: return ""
-    return data.decode("utf-8","replace").strip("\x00 \t\r\n")
+def decode_display(value,*,native=False):
+    # Keep the receiver's cell positions for painting, not for write decisions.
+    if not isinstance(value,str) or len(value)>256 or not re.fullmatch(r"(?:[0-9a-fA-F]{2})+",value):
+        return ""
+    text=bytes.fromhex(value).decode("utf-8","replace").strip("\x00")
+    if not text.strip(): return ""
+    # Only the adjacent pair has a known graphical meaning. Never pass other
+    # controls, including isolated halves, to the browser as display commands.
+    text=re.sub(r"\x12\x13|[\x00-\x1f\x7f-\x9f]",lambda m: m[0] if m[0]=="\x12\x13" else "�",text)
+    return text if native else text.strip()
 
 def normal_display(display, name, width=14):
     name,display = name.strip(),display.strip()
@@ -989,10 +996,10 @@ class Manager:
         self.event_due=now
         if fresh: self.event_budget=3
 
-    def track_display(self,display,now):
+    def track_display(self,display,now,raw=""):
         # A blank FLD is not proof that a menu closed. Retry only twice
         # per blank interval, then wait for the next receiver event.
-        self.status["display"]=display
+        self.status.update(display=display,display_hex=raw.upper() if display else "")
         if display:
             self.blank_due=None; self.blank_retries=0
         elif self.blank_due is None and self.blank_retries<2:
@@ -1049,10 +1056,9 @@ class Manager:
             self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         elif code=="FLD":
             display=decode_display(value)
-            self.track_display(display,now)
+            self.track_display(display,now,value)
             standby=re.fullmatch(r"AUTO\s*ST(?:BY|ANDBY)\s*[:=]?\s*(ON|OFF)",display,re.I)
             if standby: self.status["auto_standby"]=standby[1].upper()=="ON"
-            self.status["display_hex"]=value.upper()
             if settings["paused"] and not self.manual_work():
                 self.menu_busy=False; self.overlay_due=None
                 self.note("Paused; monitoring receiver updates","paused"); return
@@ -1189,7 +1195,7 @@ class Manager:
     def update_name(self,r,id,target,settings,active,expected=None,generation=None):
         if isinstance(r,PushReceiver) and settings["menu_protection"]:
             live_display=r.display()
-            self.track_display(live_display,time.monotonic())
+            self.track_display(live_display,time.monotonic(),r.values.get("FLD","")[3:])
             if not self.pushed_display_normal(live_display,settings,self.store.snapshot()["inputs"]):
                 if self.classify_mode_overlay(live_display,time.monotonic()): return False
                 self.menu_busy=True; self.reset_observation()
@@ -1209,7 +1215,7 @@ class Manager:
         if settings["menu_protection"]:
             active_name=current if active==id else r.name(active).strip() if active in SELECTORS else ""
             display=r.display()
-            if isinstance(r,PushReceiver): self.track_display(display,time.monotonic())
+            if isinstance(r,PushReceiver): self.track_display(display,time.monotonic(),r.values.get("FLD","")[3:])
             if not normal_display(display,active_name,settings["display_width"]) or (expected is not None and display!=expected[1]):
                 if not normal_display(display,active_name,settings["display_width"]):
                     if self.classify_mode_overlay(display,time.monotonic()): return False
@@ -1339,8 +1345,7 @@ class Manager:
         pushed=isinstance(r,PushReceiver)
         if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
             first_display=r.observed_display()
-            self.track_display(first_display,time.monotonic())
-            self.status["display_hex"]=r.values.get("FLD","")[3:].upper()
+            self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
             active_known=self.status.get("active")
             if active_known in SELECTORS and cfg["inputs"][active_known].get("current_name") and not self.pushed_display_normal(first_display,settings,cfg["inputs"]):
                 self.status["display"]=first_display
@@ -1383,9 +1388,8 @@ class Manager:
         self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         try:
             display=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
-            if pushed: self.track_display(display,time.monotonic())
-            else: self.status["display"]=display
-            if pushed: self.status["display_hex"]=r.values.get("FLD","")[3:].upper()
+            if pushed: self.track_display(display,time.monotonic(),r.values.get("FLD","")[3:])
+            else: self.status.update(display=display,display_hex="")
         except Exception:
             if pushed: self.track_display("",time.monotonic())
             else: self.status["display"]=""
@@ -1428,7 +1432,7 @@ class Manager:
         immediate=pushed and pending is None and preview is None and self.actions.empty()
         stable=self.observe((key,display if settings["menu_protection"] else ""))
         target=desired_label(audio,cfg["mappings"],settings["priority"])
-        if target and any(target in table.values() for table in FACTORY_NAMES.values()):
+        if target:
             target=receiver_alias(target,settings["name_limit"])
         if not stable and not immediate:
             self.note("Waiting for two stable receiver readings","settling"); return
@@ -1672,6 +1676,10 @@ class Manager:
         status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
         item=self.store.inputs.get(status.get("active"),{})
         status["mirror_message"]=mirror_message(status,item,self.store.settings["display_width"])
+        native=decode_display(status.get("display_hex"),native=True)
+        # Ignore an outdated FLD after a blank, input change or live preflight.
+        if native and native.strip()==status.get("display"):
+            status["native_display"]=native
         if status.get("power")=="on" and not status.get("display") and not pure_audio(status.get("listening_mode","")):
             name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name")
             if name:
@@ -1691,11 +1699,12 @@ class Manager:
         result={"power":power,"wakeup":wakeup}
         if power!="on": return result
         result["wireless"]=wireless
-        if wireless.get("hide_volume"):
+        if wireless.get("hide_volume") and wireless.get("mode")!="mirror":
             remaining=max(0,round((status.get("volume_until",0)-time.monotonic())*1000))
             if remaining:
                 result["volume_ms"]=remaining
                 result["volume_input"]=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or ""
+        if "native_display" in status: result["native_display"]=status["native_display"]
         fields=status.get("panel_audio") or []
         def audio_text(value):
             return "" if normalize(value) in ("","na","none","unknown") else value.strip()

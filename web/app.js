@@ -168,7 +168,9 @@ function drawDashboardReadout(){
  const canvas=$("#front-panel .vfd");
  if(!canvas)return;
  const readout=$("#front-panel pre");
- drawVfd(canvas,readout.textContent,"",false,{font:$("#dashboard-font").value,wrap:false,unit:readout.dataset.unit});
+ const native=!!readout.dataset.cells;
+ const label=native?decodeURIComponent(readout.dataset.cells):readout.textContent;
+ drawVfd(canvas,label,"",false,{font:$("#dashboard-font").value,wrap:false,unit:readout.dataset.unit,native});
 }
 function updateDashboardPanel(s){
  const front=$("#front-panel"),markup=panelMarkup(s);

@@ -17,7 +17,7 @@ class WirelessDisplayTest(unittest.TestCase):
 
     def test_volume_changes_and_lamps(self):
         from unittest.mock import patch
-        self.store.wireless["hide_volume"]=True
+        self.store.wireless.update(hide_volume=True,mode="codec")
         self.push("PWR01")
         self.push("SLI10")
         with patch("app.time.monotonic",return_value=1) as clock:
@@ -32,6 +32,43 @@ class WirelessDisplayTest(unittest.TestCase):
         self.store.settings["auto_standby_fallback"]=True
         self.assertIn("AUTO STBY",self.manager.display_snapshot()["panel_indicators"])
         self.assertNotIn("AUTO STBY",self.push("FLD"+"Auto Stby Off".encode().hex())["panel_indicators"])
+
+    def test_native_frames_keep_cells_without_changing_guards(self):
+        self.store.inputs["10"].update(current_name="Volume")
+        self.store.wireless["hide_volume"]=True
+        self.push("PWR01"); self.push("SLI10")
+        self.assertNotIn("volume_ms",self.push("MVL65"))
+        for raw,line in [
+            ("2020202012132041746D6F732020","    \x12\x13 Atmos  "),
+            ("121341746D6F732F547275654844","\x12\x13Atmos/TrueHD"),
+            ("2020202012132044537572202020","    \x12\x13 DSur   "),
+            ("1213204444202020202020352E31","\x12\x13 DD      5.1"),
+            ("2020202012132044442020202020","    \x12\x13 DD     "),
+            ("20445453204E657572616C3A5820"," DTS Neural:X "),
+            ("2047616D652D416374696F6E2020"," Game-Action  "),
+            ("4454532D48442020202020372E31","DTS-HD     7.1"),
+            ("566F6C756D652020202D33322E30","Volume   -32.0"),
+            ("32313630702F36302031363A3920","2160p/60 16:9 "),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(len(line),14)
+                result=self.push("FLD"+raw)
+                self.assertEqual(result["native_display"],line)
+                self.assertEqual(self.manager.snapshot()["status"]["native_display"],line)
+                self.assertEqual(self.manager.status["display"],line.strip())
+                self.assertEqual(self.manager.menu_busy,not line.startswith("Volume"))
+        self.assertNotIn("native_display",self.push("SLI11"))
+
+    def test_malformed_frames_do_not_reuse_old_cells_or_clear_menu(self):
+        self.store.inputs["10"].update(current_name="Volume")
+        self.push("PWR01"); self.push("SLI10")
+        for raw in ("","N/A","abc","0G","00","202020","00"*129):
+            self.push("FLD566F6C756D652020202D33322E30")
+            result=self.push("FLD"+raw)
+            self.assertNotIn("native_display",result)
+            self.assertTrue(self.manager.menu_busy)
+        self.assertEqual(self.push("FLD121320121A13FF")["native_display"],"\x12\x13 ����")
+        self.assertEqual(self.push("FLD"+"  ←↑↓→  ".encode().hex())["native_display"],"  ←↑↓→  ")
 
     def test_real_audio_not_input_or_custom_alias(self):
         self.push("PWR01")

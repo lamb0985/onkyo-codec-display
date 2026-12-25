@@ -16,12 +16,38 @@ for(const portrait of [false,true]){
 }
 const status={display:"DVD  -32.0",listening:"Dolby Surround",codec:"DTS-HD Master Audio"};
 assert.equal(wirelessText(status,"mirror"),"DVD  -32.0");
-const info={connected:true,power:"on",active:"10",display:String.fromCharCode(18,19)+" Atmos",mirror_message:true};
-assert.equal(wirelessText(info,"mirror"),"Dolby Atmos");
-assert.ok(panelMarkup(info).includes(">Dolby Atmos</pre>"));
-assert.equal(wirelessText({...info,display:"DD DSurr"},"mirror"),"Dolby Surround");
-assert.equal(wirelessText({...info,display:"DD Atmos",mirror_message:false},"mirror"),"DD Atmos");
-const unicode={...info,display:"← ↑ ↓ →",panel_indicators:["CURSOR_LEFT","CURSOR_UP","CURSOR_DOWN","CURSOR_RIGHT"]};
+const pair=String.fromCharCode(18,19);
+const info={connected:true,power:"on",active:"10",display:pair+" Atmos",native_display:"    "+pair+" Atmos  ",mirror_message:true};
+assert.equal(wirelessText(info,"mirror"),info.native_display);
+const html=panelMarkup(info);
+assert.ok(html.includes('data-cells="'+encodeURIComponent(info.native_display)+'"'));
+assert.ok(html.includes(">    Dolby Atmos  </pre>"));
+assert.ok(!html.includes(pair));
+assert.equal(wirelessText({...info,native_display:"",display:"DD DSurr"},"mirror"),"DD DSurr");
+assert.equal(readoutUnit("DVD -32.0   ","-32.0"),"dB");
+for(const line of [info.native_display,pair+"Atmos/TrueHD",pair+" DD      5.1","    "+pair+" DSur   "," Game-Action  "]){
+ const snapshot={...info,native_display:line,display:line.trim()};
+ const opts={mode:"mirror",hide_volume:true};
+ for(const overlay of [false,true])assert.equal(wirelessReadout(snapshot,opts,overlay).join("|"),line+"|");
+ for(const font of Object.keys(wirelessFonts)){
+  const marks=[],letters=[];
+  const ctx={scale(){},beginPath(){},rect(...rect){marks.push(rect)},arc(){},fill(){},fillRect(){},
+   fillText(c,x){letters.push([c,x])}};
+  drawVfd({clientWidth:83,clientHeight:200,getContext:()=>ctx},line,"",true,{font,native:true,wrap:true});
+  assert.equal(marks.length,line.includes(pair)?3:0);
+  if(marks.length){
+   assert.equal(marks[0][2],11);
+   assert.ok(Math.abs(marks[0][0]-line.indexOf(pair)*6)<.5);
+  }
+  if(font==="mono"||font==="sans"){
+   assert.equal(letters.map(v=>v[0]).join(""),line.replace(pair,"").replaceAll(" ",""));
+   if(line.startsWith(pair+"Atmos"))assert.equal(letters[0][1],14.5);
+   if(line.startsWith(pair+" DD"))assert.equal(letters[0][1],20.5);
+  }
+ }
+}
+assert.equal(wirelessText({...info,native_display:"",display:"DD Atmos",mirror_message:false},"mirror"),"DD Atmos");
+const unicode={...info,native_display:"",display:"← ↑ ↓ →",panel_indicators:["CURSOR_LEFT","CURSOR_UP","CURSOR_DOWN","CURSOR_RIGHT"]};
 assert.equal(wirelessText(unicode,"mirror"),unicode.display);
 for(const id of unicode.panel_indicators)assert.ok(panelMarkup(unicode).includes('data-indicator="'+id+'"'));
 assert.equal(wirelessText(status,"codec"),"DTS-HD Master Audio");
@@ -89,7 +115,9 @@ send("unknown",3);assert.equal(events.at(-1)[0],"black");assert.equal(pending,nu
  assert.equal(shown,"DVD|-31.5");task();assert.equal(shown,"Dolby Atmos|");
  assert.equal(wirelessReadout(s,{mode:"listening",hide_volume:true},false).join("|"),"Dolby Surround|");
  assert.equal(wirelessReadout({...s,display:"Setup",mirror_message:true},s.wireless,true).join("|"),"Setup|");
- assert.equal(wirelessReadout(s,{mode:"mirror",hide_volume:true},false).join("|"),"DVD|");
+ assert.equal(wirelessReadout(s,{mode:"mirror",hide_volume:true},false).join("|"),"DVD -32.0|");
+ render("panel",{...s,wireless:{mode:"mirror",hide_volume:true}});
+ assert.equal(task,null);assert.equal(shown,"DVD -32.0|");
  render("panel",s);render("black",s);assert.equal(task,null);
 }
 `,context);
