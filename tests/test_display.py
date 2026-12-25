@@ -15,6 +15,35 @@ class WirelessDisplayTest(unittest.TestCase):
         self.manager.handle_push(message,1,self.store.settings,self.store.inputs)
         return self.manager.display_snapshot()
 
+    def test_lamps_follow_reported_audio_not_wireless_label_or_input_channels(self):
+        self.push("PWR01"); self.push("SLI10")
+        speakers={"HL","HR","FL","FR","SL","SR","C","SW"}
+        cases=[
+            ("IFA,,,,Dolby Audio - Surr,5.1.4 ch,",speakers|{"SURR"}),
+            ("IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,",speakers|{"HDMI","PCM","SURR"}),
+            ("IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,",speakers|{"HDMI","DOLBY"}),
+            ("IFAHDMI 1,DTS-HD,48 kHz,7.1 ch,DTS Neural:X,7.1 ch,",
+             (speakers-{"HL","HR"})|{"HDMI","DTS","NEURAL:X","SBL","SBR"}),
+            ("IFAHDMI 1,PCM,48 kHz,2.0 ch,Stereo,2.0 ch,",{"HDMI","PCM","FL","FR"}),
+            ("IFA,,,,Dolby Atmos,5.1.4 ch,",speakers|{"DOLBY"}),
+            ("IFA,,,,DTS:X,5.1.4 ch,",speakers|{"DTS"}),
+            ("IFAN/A",set()),
+        ]
+        for mode in ("mirror","listening","codec","info"):
+            self.manager.update_wireless({"enabled":True,"mode":mode,"hide_volume":True})
+            for packet,expected in cases:
+                with self.subTest(mode=mode,packet=packet):
+                    wireless=self.push(packet)
+                    dashboard=self.manager.snapshot()["status"]
+                    for panel in (wireless,dashboard):
+                        self.assertCountEqual(panel["panel_indicators"],expected)
+            self.push(cases[0][0])
+            self.assertEqual(self.push("SLI01")["panel_indicators"],[])
+            self.push("SLI10")
+        self.push(cases[0][0])
+        self.push("PWR00")
+        self.assertEqual(self.manager.snapshot()["status"]["panel_indicators"],[])
+
     def test_info_input_format_and_stop_fallback(self):
         self.manager.update_wireless({"enabled":True,"mode":"info","hide_volume":True})
         self.store.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")

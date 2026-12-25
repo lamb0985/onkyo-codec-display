@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.34"
+VERSION = "0.2.35"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -429,11 +429,12 @@ def panel_indicators(status,standby_fallback=False):
     standby=status.get("auto_standby")
     if standby is True or (standby is None and standby_fallback): flags.append("AUTO STBY")
     audio=status.get("panel_audio") or []
-    if len(audio)>5:
-        source,codec,_,_,_,channels=audio[:6]
+    if len(audio)>=2:
+        source,codec=audio[:2]
         c=normalize(canonical_name(codec,"audio_codecs") or codec)
         m=normalize(reported_mode(audio))
         # A listening mode can upmix a different source (e.g. PCM + Dolby Surround).
+        # A missing input codec must not hide a reported decoder or layout.
         if c and c not in ("na","none","unknown"):
             if source.upper().startswith("HDMI"): flags.append("HDMI")
             elif any(x in source.lower() for x in ("optical","coaxial","digital")): flags.append("DIGITAL")
@@ -441,11 +442,15 @@ def panel_indicators(status,standby_fallback=False):
             elif c.startswith(("dts","imaxdts")): flags.append("DTS")
             elif c.startswith("dsd"): flags.append("DSD")
             elif c.endswith("pcm"): flags.append("PCM")
+        elif m=="dolbyatmos": flags.append("DOLBY")
+        elif m in ("dtsx","imaxdtsx"): flags.append("DTS")
         if m.startswith(("dolbysurround","dolbyaudiosurr","dsur","dsthx","surr")):
             flags.append("SURR")
         if "neuralx" in m or m.startswith(("nxthx","imaxnx")):
             flags.append("NEURAL:X")
         if "thx" in m: flags.append("THX")
+    channels=status.get("output_channels",audio[5] if len(audio)>5 else "")
+    if channels:
         match=re.fullmatch(r"(1|2|3|4|5|7)\.([01])(?:\.([24]))?(?:\s*ch)?",channels.strip(),re.I)
         if match:
             bed,lfe,height=match.groups()
@@ -1066,6 +1071,13 @@ class Manager:
         name=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or item.get("factory_name")
         return bool(name and normal_display(display,name,settings["display_width"]))
 
+    def record_panel_audio(self,fields):
+        # Only presentation uses partial reports. Source checks and writes
+        # continue to require the live, complete receiver readings.
+        self.status.update(panel_audio=fields,audio_format=fields[1] if len(fields)>1 else "",
+                           listening_mode=fields[4] if len(fields)>4 else "",
+                           output_channels=fields[5] if len(fields)>5 else "")
+
     def handle_push(self,message,now,settings,inputs):
         try: return self._handle_push(message,now,settings,inputs)
         finally: self.state_changed()
@@ -1106,14 +1118,13 @@ class Manager:
                 # Keep the last valid status through a bounded DSP transition.
                 return
             previous_mode=reported_mode(self.status.get("panel_audio") or [])
-            self.status["panel_audio"]=fields
+            self.record_panel_audio(fields)
             if usable_audio(fields) and not settings["paused"] and settings["menu_protection"]:
                 mode=reported_mode(fields)
                 if mode in MODE_COMMANDS and mode!=previous_mode:
                     self.notice_until=now+3
                     if self.menu_busy and not self.pushed_display_normal(self.status["display"],settings,inputs):
                         self.classify_mode_overlay(self.status["display"],now)
-            self.status.update(audio_format=fields[1] if len(fields)>1 else "", listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
         elif code=="FLD":
             display=decode_display(value)
             self.track_display(display,now,value)
@@ -1469,6 +1480,9 @@ class Manager:
             self.event_due=min(self.mode_overlay_until,time.monotonic()+MODE_VERIFY_INTERVAL)
             self.event_budget=3
             return
+        # IFA replies to queries bypass the push handler. Publish each
+        # reported field before incomplete audio can defer the next pass.
+        self.record_panel_audio(fields)
         if pushed and not usable_audio(fields) and not (len(fields)>4 and pure_audio(fields[4])) and self.audio_retries<2:
             # A brief no-signal report may be the only push at playback stop.
             # Re-read IFA, never write from an incomplete report or poll idle.
@@ -1478,8 +1492,7 @@ class Manager:
             self.note("Waiting for receiver audio confirmation","settling")
             return
         if usable_audio(fields): self.audio_retries=0
-        self.status["panel_audio"]=fields
-        self.status.update(connected=True,active=active,audio_format=fields[1] if len(fields)>1 else "",listening_mode=fields[4] if len(fields)>4 else "",output_channels=fields[5] if len(fields)>5 else "")
+        self.status.update(connected=True,active=active)
         try:
             display=first_display if first_display is not None else (r.observed_display() if pushed else r.display())
             if pushed: self.track_display(display,time.monotonic(),r.values.get("FLD","")[3:])

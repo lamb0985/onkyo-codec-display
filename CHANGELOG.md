@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.35: show the reported output speakers and listening-mode indicators on both displays during incomplete audio retries, independently of the wireless label and input channel count.
+
 - 0.2.34: show the active input and native front panel during paused startup and reconnect before audio confirmation. Bound retries for incomplete audio and retain the wireless readout briefly until a fresh display arrives.
 
 - 0.2.33: use saved wireless labels in both Full views, support the INFO volume overlay, and add passive FLD capture in Live Logs. Retry receiver disconnects with backoff and briefly retain the last wireless readout.

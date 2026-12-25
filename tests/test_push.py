@@ -563,6 +563,7 @@ class TestPush(unittest.TestCase):
             avr=MockAVR()
             avr.audio="IFA,,,,Dolby Audio - Surr,5.1.4 ch,"
             avr.menu="Volume   -32.0"
+            speakers={"FL","C","FR","SL","SR","SW","HL","HR"}
             s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
             m=Manager(s);m.update_wireless({"enabled":True,"mode":"mirror","hide_volume":True})
             stop=threading.Event()
@@ -574,6 +575,9 @@ class TestPush(unittest.TestCase):
                     self.assertEqual(panel["active"],"10")
                     self.assertEqual(panel["native_display"],"Volume   -32.0")
                     self.assertEqual(panel["volume_db"],"-32.0")
+                    self.assertTrue(speakers <= set(panel["panel_indicators"]))
+                    self.assertIn("SURR",panel["panel_indicators"])
+                    self.assertNotIn("DOLBY",panel["panel_indicators"])
                 self.assertLess(avr.commands.index("FLDQSTN"),avr.commands.index("IFAQSTN"))
                 # The captured burst repeated the same incomplete IFA before FLD.
                 with avr.lock:
@@ -589,6 +593,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="paused" and m.audio_retries==2))
                 for panel in (m.snapshot()["status"],m.display_snapshot()):
                     self.assertEqual(panel["native_display"],avr.menu)
+                    self.assertTrue(speakers | {"SURR"} <= set(panel["panel_indicators"]))
                 self.assertNotIn("reconnecting",m.display_snapshot())
                 self.assertTrue(m.snapshot()["status"]["capturing"])
                 self.assertLessEqual(avr.commands.count("IFAQSTN"),6)
