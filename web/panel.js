@@ -106,7 +106,17 @@ function panelMarkup(s){
 const wirelessFonts={matrix:"Dot matrix",round:"Round dots",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
 const wirelessDefaults={enabled:false,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,revision:0};
 function wirelessText(status,mode){
- if(mode==="mirror"||status.mirror_message||!status[mode])return panelText(status);
+ if(mode==="mirror")return panelText(status);
+ const mapped=status.labels?.[mode];
+ if(status.mirror_message){
+  if(status.mode_notice&&status.labels?.listening){
+   const shown=panelText(status);
+   return shown.trim()===status.labels.listening?shown:status.labels.listening;
+  }
+  return panelText(status);
+ }
+ if(mapped)return mapped;
+ if(!status[mode])return panelText(status);
  // Full names come from IFA, not FLD. Only translate actual Dolby labels,
  // never user-defined input names or arbitrary receiver notifications.
  return displayText(status[mode]).replace(/(^| \/ )Dolby (?=\S)/g,"$1"+dolbyPair+" ");

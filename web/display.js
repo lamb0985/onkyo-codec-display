@@ -45,7 +45,16 @@ function wirelessReadout(status,appearance,overlay){
  const mode=appearance.mode;
  const fallback=status.fallback||panelText(status);
  if(mode==="mirror")return [status.native_display||status.mirror_message?panelText(status):fallback,""];
- if(mode==="info")return [status.info||fallback,""];
+ if(mode==="info"){
+  if(status.mode_notice)return [wirelessText(status,"listening"),""];
+  if(overlay&&appearance.hide_volume){
+   const name=status.volume_input||status.display?.replace(/\s*[+\-−]\d{1,3}\.\d\s*$/,"").trim();
+   if(name&&status.volume_db)return [name,String(status.volume_db)];
+   if(fallback!=="—")return [fallback,""];
+  }
+  if(!status.info)return [fallback,""];
+  return [status.info,appearance.hide_volume?"":String(status.volume_db??"")];
+ }
  if(!status[mode]&&!status.mirror_message)return [fallback,""];
  if(!appearance.hide_volume){
   return [wirelessText(status,mode),status.mirror_message||!status[mode]?"":String(status.volume_db??"")];
@@ -54,7 +63,7 @@ function wirelessReadout(status,appearance,overlay){
  const volumeMessage=/^(?:vol(?:ume)?\s*)?[+\-−]?\d{1,3}(?:\.\d)?(?:\s*dB)?$/i.test(display.trim())||/^vol(?:ume)?\b/i.test(display);
  if(status.mirror_message&&!volumeMessage)return [wirelessText(status,mode),""];
  const input=display.replace(/\s*[+\-−]\d{1,3}\.\d(?:\s*dB)?\s*$/i,"").trim();
- const name=(!volumeMessage&&input)||status.volume_input||"";
+ const name=status.volume_input||(!volumeMessage&&input)||"";
  if(overlay)return [name,String(status.volume_db??"")];
  if(status[mode])return [wirelessText({...status,mirror_message:false},mode),""];
  return [name||"—",""];
@@ -63,7 +72,7 @@ function volumeOverlay(render,delay=setTimeout,cancel=clearTimeout){
  let timer;
  return (view,status)=>{
   cancel(timer);
-  const ms=view==="panel"&&["listening","codec"].includes(status.wireless?.mode)&&status.wireless?.hide_volume?status.volume_ms:0;
+  const ms=view==="panel"&&["listening","codec","info"].includes(status.wireless?.mode)&&status.wireless?.hide_volume?status.volume_ms:0;
   render(view,status,ms>0);
   if(ms>0)timer=delay(()=>render(view,status,false),ms);
  };

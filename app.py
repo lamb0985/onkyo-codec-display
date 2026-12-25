@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.32"
+VERSION = "0.2.33"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -602,6 +602,17 @@ def mapped(value,mappings,kind="listening_modes"):
     if canonical is not None: return mappings.get(canonical)
     return next((label for key,label in mappings.items() if normalize(key)==normalize(value)),None) if normalize(value) else None
 
+def wireless_label(value, mappings, kind):
+    """Use the selected mapping without applying the receiver's write limit."""
+    if not value: return ""
+    name=canonical_name(value,kind) or value
+    label=mapped(value,mappings[kind],kind)
+    if not label: return ""
+    # Only add the logo to known built-in Dolby labels. Custom text is literal.
+    if name.startswith("Dolby ") and label in (FACTORY_NAMES[kind].get(name),DEFAULT_MAPS[kind].get(name)):
+        return "\x12\x13 "+label
+    return label
+
 def desired_label(audio, mappings, priority):
     fields=audio.removeprefix("IFA").split(",")
     if len(fields)>4 and pure_audio(fields[4]): return None
@@ -658,6 +669,7 @@ class PushReceiver(Receiver):
         self.names={}
         self.closed=False
         self.verifying_write=False
+        self.on_frame=None
 
     def close(self):
         self.closed=True
@@ -676,7 +688,10 @@ class PushReceiver(Receiver):
                     raw=bytes(self.buffer[hlen:hlen+size])
                     del self.buffer[:hlen+size]
                     result=raw.decode("utf-8","replace").rstrip("\x1a\r\n")
-                    if result.startswith("!1"): return result[2:]
+                    if result.startswith("!1"):
+                        message=result[2:]
+                        if self.on_frame is not None: self.on_frame(message)
+                        return message
                     continue
             remain=deadline-time.monotonic()
             if remain<=0: return None
@@ -776,6 +791,8 @@ class Manager:
         self.audio_retries=0; self.notice_until=0; self.volume_notice_until=0
         self.wireless_audio_due=None; self.wireless_audio_retries=0
         self.state_condition=threading.Condition(); self.state_revision=0
+        self.capture_until=0
+        self.reconnect_display=None
     def state_changed(self):
         with self.state_condition:
             self.state_revision+=1
@@ -1124,6 +1141,7 @@ class Manager:
             if was_off and not self.power_off:
                 self.display_wakeup+=1
             self.status["power"]="standby" if self.power_off else "on"
+            if self.power_off: self.reconnect_display=None
             if self.power_off:
                 self.network_queried=False; self.transport_discovered=False
                 self.show_cursor("",now)
@@ -1209,6 +1227,25 @@ class Manager:
         if key==self.stable_key: self.stable_reads+=1
         else: self.stable_key=key; self.stable_reads=1
         return self.stable_reads>=2
+    def set_capture(self,enabled):
+        if type(enabled) is not bool: raise ValueError("Expected capture enabled or disabled")
+        with self.loglock:
+            self.capture_until=time.monotonic()+180 if enabled else 0
+        self.log("FLD capture started (3 minutes maximum)" if enabled else "FLD capture stopped")
+
+    def capture_frame(self,message):
+        # Observe incoming frames before duplicate suppression, including replies.
+        # No socket operations, disk writes or credentials in this diagnostic.
+        if not self.capture_until or message[:3] not in ("FLD","IFA","LMD","MVL"): return
+        with self.loglock:
+            if time.monotonic()>=self.capture_until: return
+            line=message[:260]
+            if line.startswith("FLD"):
+                line+=" "+repr(decode_display(line[3:],native=True))
+            elif not line.isprintable(): line=repr(line)
+            self.logbuf.append({"time":time.strftime("%Y-%m-%d %H:%M:%S"),"message":"RX "+line})
+        self.state_changed()
+
     def log(self,text):
         print(text,flush=True)
         with self.loglock: self.logbuf.append({"time":time.strftime("%Y-%m-%d %H:%M:%S"),"message":text})
@@ -1590,7 +1627,7 @@ class Manager:
         # No scheduled receiver polling. Socket receive timeouts are local
         # only; outgoing commands are bounded to receiver events, explicit
         # WebUI requests, connection bootstrap, and settling/cleanup.
-        seen_generation=-1; retry_at=0; address=None
+        seen_generation=-1; retry_at=0; address=None; retry_delay=0.5; connected_at=0
         while stop_event is None or not stop_event.is_set():
             with self.store.lock:
                 cfg=self.store.snapshot(); settings=cfg["settings"]; generation=self.control_generation
@@ -1604,6 +1641,7 @@ class Manager:
             now=time.monotonic()
             wanted=(settings["host"],settings["port"])
             if not wanted[0]:
+                self.reconnect_display=None
                 if transport:
                     transport.close()
                     with self.store.lock:
@@ -1612,6 +1650,7 @@ class Manager:
                 self.status["connected"]=False
                 self.note("Set receiver IP in Settings")
                 time.sleep(0.25); continue
+            if address and wanted!=address: self.reconnect_display=None
             if transport and (transport.closed or wanted!=address):
                 transport.close()
                 with self.store.lock:
@@ -1622,8 +1661,10 @@ class Manager:
                     if now<retry_at:
                         time.sleep(min(0.25,retry_at-now)); continue
                     transport=PushReceiver(*wanted)
+                    transport.on_frame=self.capture_frame
                     with self.store.lock:
                         self.transport=transport
+                    connected_at=time.monotonic()
                     address=wanted; self.status["connected"]=True
                     self.network_queried=False; self.transport_discovered=False
                     self.blank_due=None; self.blank_retries=0; self.show_cursor("",now); self.audio_retries=0
@@ -1720,10 +1761,19 @@ class Manager:
                     if self.transport is transport: self.transport=None
                     paused=self.store.settings["paused"] and not self.manual_work()
                 address=None; self.event_due=None; self.event_budget=0; self.reset_observation()
+                now=time.monotonic()
+                if transport and now-connected_at>10: retry_delay=0.5
+                # Retain the last known wireless frame briefly for presentation
+                # only. Never use it as a live guard or replay a failed command.
+                if not intentionally_closed and self.store.wireless["enabled"] and self.status.get("power")=="on":
+                    last=self.display_snapshot()
+                    if last.get("power")=="on" and (last.get("display") or last.get("info")):
+                        self.reconnect_display=(now+5,last)
                 self.status["connected"]=False
                 self.status["power"]="unknown"
                 self.note("Receiver communication: "+str(e),"disconnected")
-                retry_at=time.monotonic()+(0 if intentionally_closed else 5)
+                retry_at=now+(0 if intentionally_closed else retry_delay)
+                if not intentionally_closed: retry_delay=min(5,retry_delay*2)
         if self.transport: self.transport.close(); self.transport=None
     def panel_status(self):
         # Presentation only: a fallback must never satisfy a live write guard.
@@ -1749,18 +1799,25 @@ class Manager:
             status=self.panel_status()
             wakeup=self.display_wakeup
             wireless=self.store.wireless.copy()
-            item=self.store.inputs.get(status.get("active"),{})
+            mappings=self.store.mappings
+            item=self.store.inputs.get(status.get("active"),{}).copy()
             mirror=status["mirror_message"]
         power=status.get("power") if status.get("connected") else "unknown"
         result={"power":power,"wakeup":wakeup}
+        if self.reconnect_display:
+            until,last=self.reconnect_display
+            if wireless["enabled"] and time.monotonic()<until and (power=="unknown" or
+                    (power=="on" and not status.get("display") and not status.get("panel_audio"))):
+                return {**last,"wireless":wireless,"reconnecting":True}
+            self.reconnect_display=None
         if power!="on": return result
         result["version"]=VERSION
         result["wireless"]=wireless
-        if wireless.get("hide_volume") and wireless.get("mode") in ("listening","codec"):
+        if wireless.get("hide_volume") and wireless.get("mode") in ("listening","codec","info"):
             remaining=max(0,round((status.get("volume_until",0)-time.monotonic())*1000))
             if remaining:
                 result["volume_ms"]=remaining
-                result["volume_input"]=item.get("current_name") or item.get("last_applied_name") or item.get("original_name") or ""
+                result["volume_input"]=item.get("original_name") or item.get("current_name") or item.get("last_applied_name") or ""
         if "native_display" in status: result["native_display"]=status["native_display"]
         fields=status.get("panel_audio") or []
         def audio_text(value):
@@ -1772,9 +1829,15 @@ class Manager:
             carrier=raw.split("/",1)[1].strip()
             codec+=" / "+(canonical_name(carrier,"audio_codecs") or carrier)
         mode=audio_text(reported_mode(fields) if fields else status.get("listening_mode",""))
+        # Keep canonical metadata for clients; the two Full views use their
+        # respective saved labels. INFO uses the source, never the DSP mode.
+        result["labels"]={"codec":wireless_label(raw,mappings,"audio_codecs"),
+                          "listening":wireless_label(mode,mappings,"listening_modes")}
         result["info"]=info_codec_line(fields)
+        if mirror and mode and mode_overlay_matches(status.get("display",""),[mode]):
+            result["mode_notice"]=True
         original=item.get("original_name") or item.get("current_name")
-        if original and not pure_audio(mode) and not mirror:
+        if original and not pure_audio(mode) and (not mirror or result.get("mode_notice")):
             level=status["volume_db"]
             result["fallback"]=original+(" "+level if level else "")
         result.update(connected=True, active=status.get("active"), display=status.get("display",""),
@@ -1783,11 +1846,14 @@ class Manager:
         return result
 
     def snapshot(self):
-        with self.loglock: logs=list(self.logbuf)
+        with self.loglock:
+            logs=list(self.logbuf)
+            capturing=time.monotonic()<self.capture_until
         with self.store.lock:
             auth={"REQUIRE_AUTH":self.store.auth["REQUIRE_AUTH"],"AUTH_USER":self.store.auth["AUTH_USER"]}
             if self.store.auth.get("local_subnets"): auth["local_subnets"]=self.store.auth["local_subnets"].copy()
             status=self.panel_status()
+            status["capturing"]=capturing
             audio=status.pop("panel_audio",[]) or []
             source=mode_source(status.get("active"),audio) if status.get("connected") and status.get("power")=="on" else None
             status["mode_source"]=source
@@ -1994,6 +2060,9 @@ def handler(manager):
                         if changed: sessions.clear()
                         manager.log("WebUI authentication settings updated")
                         return self.respond(200,{"ok":True},headers={"Set-Cookie":self.session_cookie()} if changed else None)
+                    elif path=="/api/fld-capture":
+                        if data.keys()!={"enabled"}: raise ValueError("Expected enabled")
+                        manager.set_capture(data["enabled"])
                     elif path=="/api/wireless":
                         try: wireless=manager.update_wireless(data)
                         except OSError: return self.respond(500,{"error":"Could not save wireless settings"})

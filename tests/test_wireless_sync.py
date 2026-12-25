@@ -34,6 +34,12 @@ class WirelessSyncTests(unittest.TestCase):
             try:
                 post({"mode":"codec"},expected=401)
                 phone,screen=login(),login()
+                post({"enabled":True},path="/api/fld-capture",expected=401)
+                post({"enabled":1},phone,path="/api/fld-capture",expected=400)
+                post({"enabled":True},phone,path="/api/fld-capture")
+                self.assertTrue(manager.snapshot()["status"]["capturing"])
+                post({"enabled":False},phone,path="/api/fld-capture")
+                self.assertFalse(manager.snapshot()["status"]["capturing"])
                 store.mappings["audio_codecs"]["Custom"]="Mine"
                 post({},phone,path="/api/factory-mappings")
                 self.assertEqual(store.mappings["listening_modes"]["All Channel Stereo"],"AllCh Stereo")

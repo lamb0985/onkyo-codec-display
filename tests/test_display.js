@@ -62,10 +62,17 @@ for(const mode of ["codec","listening"]){
 const input={display:"Volume   -32.0",native_display:"Volume   -32.0",info:"DTS-HD     7.1",codec:"DTS-HD",listening:"DTS Neural:X",volume_db:"-32.0",fallback:"BD/DVD -32.0"};
 for(const hide_volume of [true,false]){
  for(const overlay of [true,false]){
-  assert.deepEqual(wirelessReadout(input,{mode:"info",hide_volume},overlay),["DTS-HD     7.1",""]);
+  const expected=hide_volume&&overlay?["Volume","-32.0"]:["DTS-HD     7.1",hide_volume?"":"-32.0"];
+  assert.deepEqual(wirelessReadout(input,{mode:"info",hide_volume},overlay),expected);
   assert.deepEqual(wirelessReadout(input,{mode:"mirror",hide_volume},overlay),[input.native_display,""]);
  }
 }
+const factory={...input,codec:"PCM",listening:"Dolby Surround",labels:{codec:"PCM",listening:pair+" DSur"}};
+assert.equal(wirelessText(factory,"listening"),pair+" DSur");
+assert.equal(wirelessText(factory,"codec"),"PCM");
+assert.equal(wirelessText({...factory,labels:{listening:"My Mix"}},"listening"),"My Mix");
+const notice={...factory,display:"Dolby Surround",native_display:"",mirror_message:true,mode_notice:true};
+assert.deepEqual(wirelessReadout(notice,{mode:"info",hide_volume:true},false),[pair+" DSur",""]);
 for(const mode of ["listening","codec","info","mirror"]){
  const stopped={display:"",volume_db:"-32.0",fallback:"BD/DVD -32.0"};
  assert.deepEqual(wirelessReadout(stopped,{mode,hide_volume:true},false),["BD/DVD -32.0",""]);
@@ -144,6 +151,8 @@ send("unknown",3);assert.equal(events.at(-1)[0],"black");assert.equal(pending,nu
  assert.equal(wirelessReadout(s,{mode:"mirror",hide_volume:true},false).join("|"),"DVD -32.0|");
  render("panel",{...s,wireless:{mode:"mirror",hide_volume:true}});
  assert.equal(task,null);assert.equal(shown,"DVD -32.0|");
+ render("panel",{...input,wireless:{mode:"info",hide_volume:true},volume_input:"BD/DVD",volume_ms:3000});
+ assert.equal(shown,"BD/DVD|-32.0");task();assert.equal(shown,"DTS-HD     7.1|");
  render("panel",s);render("black",s);assert.equal(task,null);
 }
 `,context);

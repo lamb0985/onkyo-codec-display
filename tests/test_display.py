@@ -36,7 +36,30 @@ class WirelessDisplayTest(unittest.TestCase):
         result=self.push("IFAHDMI 1,PCM,48 kHz,2.0 ch,DD DSurr,5.1.4 ch,")
         self.assertEqual(result["info"],"PCM        2.0")
         self.assertEqual(result["listening"],"Dolby Surround")
-        self.assertNotIn("volume_ms",self.push("MVL65"))
+        from unittest.mock import patch
+        with patch("app.time.monotonic",return_value=1):
+            result=self.push("MVL65")
+        self.assertEqual(result["volume_ms"],3000)
+        self.assertEqual(result["volume_input"],"BD/DVD")
+
+    def test_factory_labels_are_distinct_from_info(self):
+        from app import FACTORY_NAMES
+        for kind,table in FACTORY_NAMES.items(): self.store.mappings[kind].update(table)
+        self.store.inputs["10"].update(original_name="BD/DVD",current_name="Volume")
+        self.push("PWR01");self.push("SLI10")
+        self.push("FLD566F6C756D652020202D33322E30")
+        snap=self.push("IFAHDMI 1,PCM,48 kHz,2.0 ch,Dolby Audio - Surr,5.1.4 ch,")
+        self.assertEqual(snap["labels"],{"codec":"PCM","listening":"\x12\x13 DSur"})
+        self.assertEqual(snap["info"],"PCM        2.0")
+        self.assertFalse(snap["mirror_message"])
+        snap=self.push("FLD2020202012132044537572202020")
+        self.assertTrue(snap["mode_notice"])
+        self.assertEqual(snap["native_display"],"    \x12\x13 DSur   ")
+        snap=self.push("IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,")
+        self.assertEqual(snap["labels"],{"codec":"\x12\x13 ATMOS","listening":"\x12\x13 Atmos"})
+        self.assertEqual(snap["info"],"\x12\x13Atmos/TrueHD")
+        self.store.mappings["listening_modes"]["Dolby Atmos"]="My Mix"
+        self.assertEqual(self.manager.display_snapshot()["labels"]["listening"],"My Mix")
 
     def test_volume_changes_and_lamps(self):
         from unittest.mock import patch

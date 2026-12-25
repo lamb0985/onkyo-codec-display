@@ -558,6 +558,39 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set();t.join(2);avr.close()
 
+    def test_capture_passive_and_disconnect_recovery(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port)
+            s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+            m=Manager(s);m.update_wireless({"enabled":True,"mode":"info"})
+            stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                sent=list(avr.commands)
+                m.set_capture(True)
+                raw="FLD2020202012132044537572202020"
+                avr.push(raw);avr.push(raw)
+                def captured():
+                    return [x["message"] for x in m.snapshot()["logs"] if x["message"].startswith("RX "+raw)]
+                self.assertTrue(wait_for(lambda:len(captured())==2))
+                self.assertIn(r"\x12\x13 DSur",captured()[0])
+                self.assertEqual(avr.commands,sent)
+                self.assertEqual(avr.connections,1)
+                m.set_capture(False)
+                with avr.lock: avr.conn.shutdown(socket.SHUT_RDWR)
+                self.assertTrue(wait_for(lambda:not m.status["connected"],1))
+                self.assertTrue(m.display_snapshot()["reconnecting"])
+                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="paused",3))
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(m.display_snapshot()["info"],"\x12\x13Atmos/TrueHD")
+                self.assertEqual(len(captured()),2)
+                self.assertFalse(any(c.startswith("sNMCSL") for c in avr.commands))
+                self.assertFalse(m.snapshot()["status"]["capturing"])
+            finally:
+                stop.set();worker.join(3);avr.close()
+
     def test_fragmented_push_and_unsolicited_reply(self):
         left,right=socket.socketpair()
         from unittest.mock import patch

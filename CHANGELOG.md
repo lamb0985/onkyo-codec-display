@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.33: use saved wireless labels in both Full views, support the INFO volume overlay, and add passive FLD capture in Live Logs. Retry receiver disconnects with backoff and briefly retain the last wireless readout.
+
 - 0.2.32: add wireless INFO input format, an opt-in wireless display switch that suspends automatic naming, and input/volume fallback during signal loss. Render Dolby marks in Full modes and reload the wireless page once on version changes.
 
 - 0.2.31: preserve native FLD spacing and draw the Dolby pair across two cells. Mirror mode always shows the receiver's volume line. Bound malformed FLD handling and keep automatic aliases within nine printable ASCII bytes.
