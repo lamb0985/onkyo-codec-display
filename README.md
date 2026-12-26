@@ -38,7 +38,7 @@ Screenshots from earlier OCD releases on a TX-RZ50. Current controls and styling
 
 **Settings**
 
-![OCD settings](docs/screenshots/settings.webp)
+[Core Options and Dynamic Input](docs/REFERENCE.md#webui)
 
 **Live Logs**
 
@@ -106,7 +106,7 @@ Monitor the receiver's live front-panel readback, codec, listening mode and outp
 
 The listening-mode selector is filtered by the detected source; receiver configuration may further restrict available modes. OCD confirms the resulting mode and reports unconfirmed requests. Power On requires reachable network standby. Zone 2 and Zone 3 are not controlled.
 
-Use **Pause** to suspend automatic renaming without disconnecting monitoring, and **Resume** to re-enable it. Wireless Display works in either state. Live WebUI updates use streaming with a polling fallback.
+Use **Pause** to disconnect receiver monitoring. The dashboard and wireless display stop receiving updates, and receiver controls wait for **Resume**. Resume reconnects and refreshes the receiver state without changing automatic naming. To keep both displays live without renaming inputs, turn off **Enable Dynamic Input Naming** in Settings. Live WebUI updates use streaming with a polling fallback.
 
 ### Wireless Display
 
@@ -135,7 +135,7 @@ Both panels simulate Pure Audio blackout after three seconds of inactivity. Inte
 
 ### Input Management
 
-Review or edit saved original input names, enable or disable individual inputs, test names for 10 seconds, or restore originals. Verify saved originals if a previous installation already renamed inputs. Manual restoration pauses automatic renaming.
+Review or edit saved original input names, enable or disable individual inputs, test names for 10 seconds, or restore originals. Verify saved originals if a previous installation already renamed inputs. Manual restoration turns off automatic naming without stopping monitoring. Re-enable it in Settings.
 
 ### Audio Mappings
 
@@ -151,19 +151,19 @@ Rows without a template or factory label retain their saved values. Full names a
 
 ### Settings and Live Logs
 
-Configure the receiver address and eISCP port, Display Type, timing, menu protection, Auto Standby fallback, authentication and configuration import/export.
+**Core Options** contains the receiver IP and eISCP port, WebUI authentication, local subnets, and backup and restore. **Dynamic Input** contains the naming switch, mode, timing, setup menu protection and AUTO STBY fallback.
 
 Filter, copy or download logs. **Capture FLD** records incoming display and audio frames for up to three minutes without sending commands.
 
-### Display Type
+### Dynamic Input Naming Mode
 
-Both optional timed modes are off by default and mutually exclusive.
+Choose **Listening mode** or **Audio codec** for automatic input names. The dashboard mirrors the receiver in either mode. Both optional timed modes are off by default and mutually exclusive.
 
 | Setting | Behavior |
 |---|---|
 | Neither enabled | Continuously show the selected codec or listening mode |
 | Show Input Name briefly | Show the saved original input name, then the selected codec or listening mode |
-| Show Display Type briefly | Show the selected codec or listening mode, then restore the saved original input name |
+| Show Listening Mode Name briefly / Show Audio Codec Name briefly | Show the selected codec or listening mode, then restore the saved original input name |
 
 Each timed mode accepts 1–300 seconds (default: 1 second).
 
@@ -181,7 +181,7 @@ Each timed mode accepts 1–300 seconds (default: 1 second).
 | AUTH_USER | admin | Authentication user |
 | AUTH_PSWD | admin | Initial password; change immediately |
 
-Receiver settings and authentication saved in `/config` take precedence over initial environment defaults. Display Type and timing are configured in the WebUI, not Docker.
+Receiver settings and authentication saved in `/config` take precedence over initial environment defaults. Dynamic Input Naming Mode and timing are configured in the WebUI, not Docker.
 
 ## Authentication and backups
 

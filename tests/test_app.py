@@ -135,9 +135,9 @@ class TestOCD(unittest.TestCase):
             self.assertEqual(json.loads((d/"mappings-pre-0.2.3.json").read_text()),legacy)
             self.assertEqual(Store(d).mappings,s.mappings)
             self.assertTrue(s.settings["glyph_repair_pending"])
-    def test_glyph_repair_while_paused(self):
+    def test_glyph_repair_with_naming_disabled(self):
         with TemporaryDirectory() as td:
-            s=Store(Path(td));s.settings["paused"]=True
+            s=Store(Path(td));s.settings["dynamic_naming"]=False
             m=Manager(s);r=MagicMock()
             r.name.return_value="\x12\x13 Atmos     ";r.display.return_value="\x12\x13 Atmos -32.0";r.send.return_value="SLI10"
             m.repair_glyph_names(r,s.settings,"10")
@@ -146,6 +146,20 @@ class TestOCD(unittest.TestCase):
         with TemporaryDirectory() as td:
             s=Store(Path(td));s.inputs["10"]["original_name"]="Volume";s.save("inputs.json",s.inputs)
             self.assertEqual(Store(Path(td)).inputs["10"]["original_name"],"Volume")
+    def test_monitoring_migration_and_independent_settings(self):
+        import json
+        with TemporaryDirectory() as td:
+            path=Path(td)
+            (path/"config.json").write_text(json.dumps({"paused":True}))
+            s=Store(path)
+            self.assertFalse(s.settings["paused"])
+            self.assertFalse(s.settings["dynamic_naming"])
+            settings=validate_settings({"paused":True,"dynamic_naming":True},s.settings)
+            s.save("config.json",settings)
+            self.assertTrue(Store(path).settings["paused"])
+            self.assertTrue(Store(path).settings["dynamic_naming"])
+            with self.assertRaises(ValueError):
+                validate_settings({"dynamic_naming":"false"},settings)
     def test_setting_validation(self):
         self.assertNotIn("interval",validate_settings({"interval":300},DEFAULT_SETTINGS))
         self.assertNotIn("add_padding",validate_settings({"add_padding":True},dict(DEFAULT_SETTINGS,add_padding=True)))
@@ -181,12 +195,12 @@ class TestOCD(unittest.TestCase):
             m=Manager(s);m.identity="test"
             r=MagicMock();r.name.return_value="Volume";r.display.return_value="Volume   -32.0"
             r.send.side_effect=lambda cmd: "SLI10" if cmd=="SLIQSTN" else "IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
-            s.settings["paused"]=True
+            s.settings["dynamic_naming"]=False
             m.update_wireless({"mode":"codec"})
             m.poll(r);m.poll(r);r.rename.assert_not_called()
-            self.assertTrue(s.settings["paused"])
+            self.assertFalse(s.settings["dynamic_naming"])
             self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
-            s.settings["paused"]=False
+            s.settings["dynamic_naming"]=True
             m.poll(r)
             m.update_wireless({"inactive_brightness":42,"font":"inter"})
             m.poll(r);r.rename.assert_called_once_with("10","Atmos")
@@ -276,17 +290,17 @@ class TestOCD(unittest.TestCase):
                 self.assertEqual(data["name"],"Atmos")
                 self.assertIsNone(m.preview)
 
-    def test_preview_expires_even_if_manually_paused(self):
+    def test_preview_expires_with_naming_disabled(self):
         with TemporaryDirectory() as td:
             s,m,r,data=self.receiver_fixture(td)
-            s.settings["paused"]=True
+            s.settings["dynamic_naming"]=False
             with patch("app.Receiver",return_value=r),patch("app.time.monotonic",return_value=0) as clock:
                 m.queue_test({"id":"10","name":"Test"})
                 m.poll();m.poll();self.assertEqual(data["name"],"Test")
                 clock.return_value=5;m.poll()
                 clock.return_value=10;m.poll()
                 self.assertEqual(data["name"],"Volume")
-                self.assertTrue(s.settings["paused"])
+                self.assertFalse(s.settings["dynamic_naming"])
                 self.assertIsNone(m.preview)
 
     def test_failed_preview_does_not_pause_or_repeat(self):

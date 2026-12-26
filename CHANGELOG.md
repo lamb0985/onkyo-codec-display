@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.39: separate Pause/Resume receiver monitoring from dynamic input naming. Group the expanded Settings page into Core Options and Dynamic Input. Preserve disabled naming when upgrading older paused configurations.
+
 - 0.2.38: run wireless display alongside automatic naming, with Pause/Resume controlling naming. Add adjustable inactive icon brightness and 25 locally available fonts fitted to the TX-RZ50 readout. Dot matrix remains the default.
 
 - 0.2.37: align the dashboard and wireless mirror to the TX-RZ50's 14-cell display. Show dim inactive indicators on the dashboard only, separate solid Dolby status marks from the FLD pixel pair, and use live audio, video, zone, sleep and network reports for indicator updates.

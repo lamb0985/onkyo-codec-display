@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.38"
+VERSION = "0.2.39"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -342,7 +342,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "auto_standby_fallback": False}
+DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "dynamic_naming": True, "auto_standby_fallback": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 LOCAL_RANGES=tuple(ipaddress.ip_network(s) for s in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"))
@@ -548,11 +548,18 @@ def wireless_settings(changes,existing):
         raise ValueError("Invalid wireless wrap")
     return result
 
+def migrate_monitoring(settings):
+    # Older releases used "paused" to disable naming, not the connection.
+    if "dynamic_naming" not in settings and "paused" in settings:
+        if type(settings["paused"]) is not bool: raise ValueError("Invalid boolean paused")
+        return {**settings,"dynamic_naming":not settings["paused"],"paused":False}
+    return settings
+
 class Store:
     def __init__(self, directory):
         self.directory = directory; directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
-        self.settings = self.load("config.json", DEFAULT_SETTINGS)
+        self.settings = migrate_monitoring(self.load("config.json", DEFAULT_SETTINGS))
         self.settings.setdefault("auto_standby_fallback",False)
         self.settings.pop("interval",None)  # obsolete settling delay
         self.settings.pop("add_padding",None)  # names are always unpadded
@@ -896,12 +903,12 @@ class Manager:
         # Caller holds store.lock. A written preview is cleaned up on a safe poll.
         self.pending_test=None
         self.original_transition=None
-        if self.preview: self.preview["until"]=0; self.preview["manual_while_paused"]=False
+        if self.preview: self.preview["until"]=0
         self.control_generation+=1
         self.reset_observation()
-        self.note("Paused" if self.store.settings["paused"] else "Resume requested; waiting for a safe receiver reading","paused" if self.store.settings["paused"] else "settling")
+        self.note("Receiver monitoring paused" if self.store.settings["paused"] else "Waiting for a safe receiver reading","paused" if self.store.settings["paused"] else "settling")
     def stop_communication(self):
-        # Caller holds store.lock. Keep monitoring; preview cleanup is deferred until Resume.
+        # Caller holds store.lock. Disconnect; preview cleanup is deferred until Resume.
         self.cancel_tests()
         self.control_request=None
         self.clear_mode_overlay()
@@ -910,17 +917,29 @@ class Manager:
             except queue.Empty: break
         self.menu_busy=False
         self.event_due=None
-        self.note("Paused; monitoring receiver updates","paused")
+        self.reconnect_display=None
+        self.event_budget=0
+        self.blank_due=self.wireless_audio_due=self.pure_until=None
+        self.mode_readback=False
+        if self.transport:
+            self.transport.close()
+            self.transport=None
+        self.status.update(connected=False,power="unknown",active=None,display="",display_hex="",
+                           panel_audio=[],audio_format="",listening_mode="",output_channels="",volume="",volume_until=0,
+                           muted=None,wifi=False,auto_standby=None)
+        self.reset_panel_reports()
+        self.note("Receiver monitoring paused","paused")
 
     def update_wireless(self,changes):
         return self.store.update_wireless(changes)
 
     def manual_work(self):
         return self.control_request is not None or self.pending_test is not None or not self.actions.empty() or (
-            self.preview is not None and self.preview.get("manual_while_paused",False))
+            self.preview is not None)
 
     def queue_control(self,data):
         # Caller holds store.lock. Only allow specific main-zone commands.
+        if self.store.settings["paused"]: raise ValueError("Resume receiver monitoring first")
         if not self.store.settings["host"]: raise ValueError("Set receiver IP in Settings")
         if self.control_request is not None: raise ValueError("A receiver control is already pending")
         action=data.get("action"); value=data.get("value")
@@ -1174,6 +1193,7 @@ class Manager:
         finally: self.state_changed()
 
     def _handle_push(self,message,now,settings,inputs):
+        if self.store.settings["paused"]: return
         code=message[:3]; value=message[3:]
         if self.power_off and code!="PWR": return
         if code in ("OSD","DIF"): self.wake_pure(now)
@@ -1213,14 +1233,14 @@ class Manager:
             self.mode_readback=False
             if usable_audio(fields) or pure:
                 self.wireless_audio_due=None; self.wireless_audio_retries=0
-            elif now<self.mode_overlay_until and not settings["paused"]:
+            elif now<self.mode_overlay_until and settings["dynamic_naming"]:
                 # Keep the last valid status through a bounded DSP transition.
                 return
             elif self.wireless_audio_retries<2 and self.wireless_audio_due is None:
                 self.wireless_audio_due=now+MODE_VERIFY_INTERVAL
             previous_mode=reported_mode(self.status.get("panel_audio") or [])
             self.record_panel_audio(fields,now)
-            if usable_audio(fields) and not settings["paused"] and settings["menu_protection"]:
+            if usable_audio(fields) and settings["dynamic_naming"] and settings["menu_protection"]:
                 mode=reported_mode(fields)
                 if mode in MODE_COMMANDS and mode!=previous_mode:
                     self.notice_until=now+3
@@ -1237,9 +1257,9 @@ class Manager:
                 return
             standby=re.fullmatch(r"AUTO\s*ST(?:BY|ANDBY)\s*[:=]?\s*(ON|OFF)",display,re.I)
             if standby: self.status["auto_standby"]=standby[1].upper()=="ON"
-            if settings["paused"] and not self.manual_work():
+            if not settings["dynamic_naming"] and not self.manual_work():
                 self.menu_busy=False; self.overlay_due=None
-                self.note("Paused; monitoring receiver updates","paused"); return
+                self.note("Monitoring receiver updates; dynamic input naming is off","monitoring"); return
             if settings["menu_protection"] and inputs.get(self.status.get("active"),{}).get("current_name"):
                 if not self.pushed_display_normal(display,settings,inputs):
                     if self.classify_mode_overlay(display,now): return
@@ -1283,7 +1303,7 @@ class Manager:
             previous=self.status.get("volume","")
             if re.fullmatch(r"[0-9A-Fa-f]{2}",value) and re.fullmatch(r"[0-9A-Fa-f]{2}",previous) and value.upper()!=previous.upper():
                 self.status["volume_until"]=now+3
-            if self.menu_busy and not settings["paused"] and re.fullmatch(r"[0-9A-Fa-f]{2}",value):
+            if self.menu_busy and settings["dynamic_naming"] and re.fullmatch(r"[0-9A-Fa-f]{2}",value):
                 self.volume_notice_until=now+3
                 self.classify_mode_overlay(self.status["display"],now)
             self.status["volume"]=value
@@ -1349,6 +1369,7 @@ class Manager:
 
     def queue_test(self,action):
         # Caller holds store.lock. Latest test replaces an unexecuted test.
+        if self.store.settings["paused"]: raise ValueError("Resume receiver monitoring first")
         self.original_transition=None
         self.pending_test={**action,"expires":time.monotonic()+TEST_WAIT_SECONDS}
         self.control_generation+=1
@@ -1442,7 +1463,7 @@ class Manager:
                     self.reset_observation(); self.note("Display changed; waiting for stability","settling")
                 return False
         with self.store.lock:
-            if generation is not None and generation!=self.control_generation: return False
+            if self.store.settings["paused"] or (generation is not None and generation!=self.control_generation): return False
             self.last_write_started=time.monotonic()
             r.rename(id,target)
             item=self.store.inputs[id]; item["current_name"]=target; item["last_applied_name"]=target; self.store.save("inputs.json",self.store.inputs)
@@ -1513,10 +1534,10 @@ class Manager:
                 return True
             else:
                 if label==pending["label"]: self.brief_seen=selection
-                self.note("Showing display type briefly","display_brief")
+                self.note("Showing mapped name briefly","display_brief")
                 return True
         if label is None:
-            self.note("No recognized audio; waiting" if item["enabled"] else "Automatic renaming paused for input","waiting" if item["enabled"] else "paused")
+            self.note("No recognized audio; waiting" if item["enabled"] else "Monitoring; automatic naming disabled for this input","waiting" if item["enabled"] else "monitoring")
             return True
         if selection==self.brief_seen:
             self.note("Monitoring","monitoring")
@@ -1542,7 +1563,7 @@ class Manager:
             self.brief_display={"id":active,"label":label,"original":original,"selection":selection,
                                 "until":time.monotonic()+settings["display_type_seconds"]}
             self.brief_seen=selection
-        self.note("Showing display type briefly","display_brief")
+        self.note("Showing mapped name briefly","display_brief")
         return True
 
     def poll(self,r=None):
@@ -1551,9 +1572,10 @@ class Manager:
 
     def _poll(self,r=None):
         with self.store.lock:
+            if self.store.settings["paused"] or (isinstance(r,PushReceiver) and r.closed): return
             cfg=self.store.snapshot(); generation=self.control_generation
         settings=cfg["settings"]
-        automatic_paused=settings["paused"]
+        automatic_paused=not settings["dynamic_naming"]
         if not settings["host"]:
             self.status["connected"]=False; self.note("Set receiver IP in Settings"); return
         if r is None: r=Receiver(settings["host"],settings["port"])
@@ -1561,7 +1583,7 @@ class Manager:
         # while a known active input's display is occupied by a receiver menu.
         first_display=None; observed_current=None; audio=None
         pushed=isinstance(r,PushReceiver)
-        if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
+        if pushed and settings["menu_protection"] and (settings["dynamic_naming"] or self.manual_work()):
             first_display=r.observed_display()
             self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
             if not first_display:
@@ -1579,7 +1601,7 @@ class Manager:
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
         active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
-        if pushed and settings["menu_protection"] and not (settings["paused"] and not self.manual_work()):
+        if pushed and settings["menu_protection"] and (settings["dynamic_naming"] or self.manual_work()):
             self.status["active"]=active
             if active not in SELECTORS:
                 self.note("Unsupported active input"); return
@@ -1592,7 +1614,7 @@ class Manager:
                     self.store.save("inputs.json",self.store.inputs)
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
-        # A paused monitor needs the physical line even with no source codec.
+        # A read-only monitor needs the physical line even with no source codec.
         # Publish readbacks before IFA can defer this pass. Do not change the
         # guarded naming path or treat a retained frame as a live readback.
         if pushed and automatic_paused and not self.manual_work():
@@ -1633,7 +1655,7 @@ class Manager:
             if pushed: self.track_display("",time.monotonic())
             else: self.status["display"]=""
         if automatic_paused and not self.manual_work():
-            self.note("Paused; monitoring receiver updates","paused"); return
+            self.note("Monitoring receiver updates; dynamic input naming is off","monitoring"); return
         if self.identity!=settings["host"] or (pushed and not self.transport_discovered):
             if self.identity!=settings["host"]:
                 self.identity=settings["host"]; self.glyph_checked.clear(); self.reset_observation()
@@ -1701,7 +1723,7 @@ class Manager:
                 # Keep cleanup information even if the write succeeds but readback fails.
                 with self.store.lock:
                     if generation!=self.control_generation: return
-                    self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS,"manual_while_paused":settings["paused"]}
+                    self.preview={"id":id,"previous":previous,"active":active,"until":now+TEST_SECONDS}
                 ok=self.update_name(r,id,pending["name"],settings,active,expected=expected,generation=generation)
                 if not ok:
                     with self.store.lock:
@@ -1709,13 +1731,13 @@ class Manager:
                     self.log("Test not applied; receiver changed or was busy"); return
                 with self.store.lock:
                     if generation==self.control_generation and self.preview: self.preview["until"]=time.monotonic()+TEST_SECONDS
-                self.note("Testing name; automatic monitoring resumes in 10 seconds","testing"); return
+                self.note("Testing name for 10 seconds","testing"); return
             except Exception as e:
                 with self.store.lock:
                     if self.preview: self.preview["until"]=0
                 self.reset_observation(); self.note("Test failed: "+str(e),"test_failed"); return
         if preview:
-            self.note("Testing name; automatic monitoring resumes automatically","testing"); return
+            self.note("Testing name; waiting for cleanup","testing"); return
 
         if not automatic_paused: self.repair_glyph_names(r,settings,active,expected=expected,generation=generation)
         if self.stable_reads==0 or (not immediate and self.stable_reads<2):
@@ -1742,7 +1764,7 @@ class Manager:
         if not automatic_paused and self.brief_type(r,settings,active,item,current,target,expected,generation,now): return
         if automatic_paused or not item["enabled"]:
             self.original_transition=None
-            self.note("Automatic renaming paused for input","paused"); return
+            self.note("Monitoring; automatic naming disabled for this input","monitoring"); return
         if not target:
             self.original_transition=None
             self.note("No recognized audio; waiting","waiting"); return
@@ -1791,6 +1813,12 @@ class Manager:
                     self.pending_test=None; self.log("Test expired before the receiver was ready")
                     manual=self.manual_work()
                 transport=self.transport
+                if settings["paused"] and (transport or self.status["operation"]!="paused"):
+                    self.stop_communication()
+            if settings["paused"]:
+                address=None; retry_at=0; seen_generation=-1
+                time.sleep(0.25)
+                continue
             now=time.monotonic()
             wanted=(settings["host"],settings["port"])
             if not wanted[0]:
@@ -1816,6 +1844,9 @@ class Manager:
                     transport=PushReceiver(*wanted)
                     transport.on_frame=self.capture_frame
                     with self.store.lock:
+                        if self.store.settings["paused"] or generation!=self.control_generation:
+                            transport.close()
+                            continue
                         self.transport=transport
                     connected_at=time.monotonic()
                     address=wanted; self.status["connected"]=True
@@ -1835,7 +1866,7 @@ class Manager:
                 if generation!=seen_generation:
                     seen_generation=generation
                     if not self.menu_busy and not self.power_off:
-                        if not settings["paused"]:
+                        if settings["dynamic_naming"]:
                             transport.names.clear()
                         self.reset_observation(); self.schedule_event(now)
                 # Wake on an incoming frame or the next genuinely required
@@ -1852,11 +1883,13 @@ class Manager:
                 if transport.receive(timeout):
                     for _ in range(63):
                         if not transport.receive(0.001): break
-                while transport.events:
+                if transport.closed: continue
+                while transport.events and not transport.closed:
                     message=transport.events.popleft()
                     # Use current stored input names after a verified rename.
                     latest=self.store.snapshot()
                     self.handle_push(message,time.monotonic(),latest["settings"],latest["inputs"])
+                if transport.closed: continue
                 now=time.monotonic()
                 if self.control_request is not None:
                     if self.process_control(transport,settings): continue
@@ -1913,6 +1946,7 @@ class Manager:
                     else:
                         self.follow_up(time.monotonic(),settings)
             except ReceiverEventPending:
+                if self.store.settings["paused"] or (transport and transport.closed): continue
                 self.reset_observation()
                 self.schedule_event(time.monotonic(),fresh=False)
                 self.note("Receiver activity; waiting for stability","settling")
@@ -1921,25 +1955,33 @@ class Manager:
                 if transport: transport.close()
                 with self.store.lock:
                     if self.transport is transport: self.transport=None
-                    paused=self.store.settings["paused"] and not self.manual_work()
+                    if self.store.settings["paused"] or intentionally_closed:
+                        address=None; retry_at=0
+                        continue
                 address=None; self.event_due=None; self.event_budget=0; self.reset_observation()
                 now=time.monotonic()
                 if transport and now-connected_at>10: retry_delay=0.5
                 # Retain the last known wireless frame briefly for presentation
                 # only. Never use it as a live guard or replay a failed command.
-                if not intentionally_closed and self.status.get("power")=="on":
+                if self.status.get("power")=="on":
                     last=self.display_snapshot()
                     if last.get("power")=="on" and (last.get("display") or last.get("info")):
                         self.reconnect_display=(now+5,last)
                 self.status["connected"]=False
                 self.status["power"]="unknown"
                 self.note("Receiver communication: "+str(e),"disconnected")
-                retry_at=now+(0 if intentionally_closed else retry_delay)
-                if not intentionally_closed: retry_delay=min(5,retry_delay*2)
+                retry_at=now+retry_delay
+                retry_delay=min(5,retry_delay*2)
         if self.transport: self.transport.close(); self.transport=None
     def panel_status(self):
         # Presentation only: a fallback must never satisfy a live write guard.
         status=copy.deepcopy(self.status)
+        if self.store.settings["paused"]:
+            status.update(connected=False,power="unknown",active=None,display="",display_hex="",panel_audio=[],
+                          audio_format="",listening_mode="",output_channels="",volume="",volume_until=0,muted=None,
+                          operation="paused",message="Receiver monitoring paused",volume_db="",panel_indicators=[],panel_blink=[],
+                          pure_audio=False,blackout=False,mirror_message=False)
+            return status
         status["volume_db"]=volume_db(status)
         status["panel_indicators"]=panel_indicators(status,self.store.settings.get("auto_standby_fallback",False))
         status["panel_blink"]=network_lamps(status)[1] if status["power"]=="on" else []
@@ -1977,7 +2019,7 @@ class Manager:
             mirror=status["mirror_message"]
         power=status.get("power") if status.get("connected") else "unknown"
         result={"power":power,"wakeup":wakeup}
-        if self.reconnect_display:
+        if self.reconnect_display and not self.store.settings["paused"]:
             until,last=self.reconnect_display
             # An audio-only packet isn't a replacement for a still-missing FLD.
             same_input=status.get("active") in (None,last.get("active"))
@@ -2064,7 +2106,8 @@ def validate_settings(data,existing):
     if type(result["name_limit"])!=int or not 1<=result["name_limit"]<=10: raise ValueError("Name limit: 1–10")
     if type(result["display_width"])!=int or not 10<=result["display_width"]<=32: raise ValueError("Invalid display width")
     result.setdefault("auto_standby_fallback",False)
-    for key in ("show_original_before_switch","show_display_type_briefly","menu_protection","paused","auto_standby_fallback"):
+    result.setdefault("dynamic_naming",True)
+    for key in ("show_original_before_switch","show_display_type_briefly","menu_protection","paused","dynamic_naming","auto_standby_fallback"):
         if type(result[key])!=bool: raise ValueError("Invalid boolean "+key)
     return result
 
@@ -2256,7 +2299,12 @@ def handler(manager):
                         if "paused" in data:
                             if new["paused"]: manager.stop_communication()
                             else: manager.cancel_tests()
-                        else: manager.control_generation+=1
+                        else:
+                            manager.control_generation+=1
+                            if not new["dynamic_naming"]:
+                                manager.original_transition=None
+                                if not manager.manual_work():
+                                    manager.menu_busy=False; manager.clear_mode_overlay()
                         if new["host"]!=manager.identity: manager.identity=None
                     elif path=="/api/inputs":
                         id=data["id"];item=store.inputs[id]
@@ -2300,7 +2348,7 @@ def handler(manager):
                         store.save("mappings.json",updated)
                         store.mappings=updated;manager.control_generation+=1
                     elif path=="/api/import":
-                        settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("original_name_seconds","show_display_type_briefly","display_type_seconds")},**data["settings"]},store.settings)
+                        settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("original_name_seconds","show_display_type_briefly","display_type_seconds")},**migrate_monitoring(data["settings"])},store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")
                         inputs=copy.deepcopy(store.inputs); mappings={}
                         legacy_import=data["settings"].get("mapping_schema")!=2
@@ -2321,9 +2369,11 @@ def handler(manager):
                         for name,value in (("config.json",settings),("inputs.json",inputs),("mappings.json",mappings)):store.save(name,value)
                         manager.identity=None;manager.control_generation+=1
                         if settings["paused"]: manager.stop_communication()
+                        else: manager.cancel_tests()
                     elif path=="/api/receiver-control":
                         manager.queue_control(data)
                     elif path=="/api/action":
+                        if store.settings["paused"]: raise ValueError("Resume receiver monitoring first")
                         data.pop("active_test",None)
                         data.pop("remaining",None)
                         id=data["id"]; action=data["action"]
@@ -2340,7 +2390,7 @@ def handler(manager):
                             manager.queue_test(data)
                         else:
                             if manager.actions.full(): raise ValueError("Action queue is full")
-                            store.settings["paused"]=True;store.save("config.json",store.settings)
+                            store.settings["dynamic_naming"]=False;store.save("config.json",store.settings)
                             manager.cancel_tests()
                             manager.actions.put_nowait(data)
                     else:return self.respond(404,{"error":"Not found"})

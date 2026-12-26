@@ -245,23 +245,22 @@ class TestPush(unittest.TestCase):
                 self.assertEqual([x for x in avr.commands if x.startswith("sNMCSL")],["sNMCSLBD NMStereo","sNMCSLBD NMDirect"])
                 with s.lock:
                     s.settings["paused"]=True;m.stop_communication()
-                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
-                writes=[c for c in avr.commands if c.startswith("sNMCSL")]
-                avr.name="External";avr.push(avr.display())
-                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,";avr.push(avr.audio)
-                avr.push("MVL25")
-                self.assertTrue(wait_for(lambda:m.status["display"].startswith("External") and m.status["listening_mode"]=="Stereo" and m.status["volume"]=="25"))
-                time.sleep(.6)
-                self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],writes)
-                self.assertEqual(avr.name,"External")
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                self.assertFalse(m.snapshot()["status"]["connected"])
+                self.assertTrue(s.settings["dynamic_naming"])
+                self.assertEqual(m.display_snapshot()["power"],"unknown")
+                with self.assertRaisesRegex(ValueError,"Resume"):
+                    m.queue_control({"action":"power","value":"on"})
+                before=len(avr.commands)
+                avr.audio="IFAHDMI 1,Dolby TrueHD,48 kHz,,Stereo,2.0 ch,"
+                time.sleep(.35)
+                self.assertEqual(len(avr.commands),before)
                 self.assertEqual(avr.connections,1)
-                self.assertTrue(m.status["connected"])
-                avr.name="Direct";avr.push(avr.display())
-                self.assertTrue(wait_for(lambda:m.status["display"].startswith("Direct")))
                 with s.lock:
                     s.settings["paused"]=False;m.cancel_tests()
-                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
-                self.assertEqual(avr.connections,1)
+                self.assertTrue(wait_for(lambda:avr.name=="Stereo" and m.status["operation"]=="monitoring"))
+                self.assertEqual(avr.connections,2)
+                self.assertTrue(s.settings["dynamic_naming"])
             finally:
                 stop.set()
                 worker.join(3)
@@ -351,7 +350,7 @@ class TestPush(unittest.TestCase):
                 avr.push(avr.audio)
                 self.assertTrue(wait_for(lambda:avr.name=="Stereo"))
                 with s.lock:s.settings["paused"]=True;m.stop_communication()
-                self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
+                self.assertTrue(wait_for(lambda:avr.conn is None and not m.status["connected"]))
                 time.sleep(1.2)
                 self.assertEqual(avr.name,"Stereo")
                 with s.lock:s.settings["paused"]=False;m.cancel_tests()
@@ -412,13 +411,13 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:m.status["power"]=="standby" and not m.control_request))
                 self.assertEqual(avr.power,"00")
                 with s.lock:
-                    s.settings["paused"]=True;m.stop_communication()
+                    s.settings["dynamic_naming"]=False;m.control_generation+=1
                 self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
                 avr.menu=None
                 control("power","on")
                 self.assertTrue(wait_for(lambda:avr.power=="01" and not m.control_request))
                 self.assertTrue(wait_for(lambda:avr.conn is not None and m.status["connected"]))
-                self.assertTrue(s.settings["paused"])
+                self.assertFalse(s.settings["dynamic_naming"])
                 self.assertEqual([c for c in avr.commands if c in ("PWR00","PWR01","SLI10","SLI2B")],["PWR01","SLI2B","SLI10","PWR00","PWR01"])
             finally:
                 stop.set();worker.join(3);avr.close()
@@ -427,7 +426,7 @@ class TestPush(unittest.TestCase):
         with TemporaryDirectory() as td:
             avr=MockAVR()
             avr.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,7.1 ch,Dolby Atmos,5.1.4 ch,"
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,dynamic_naming=False)
             m=Manager(s);stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
             def control(mode,source=None):
@@ -456,7 +455,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:not m.control_request))
                 self.assertIn("audio source changed",m.status["control_result"])
                 self.assertEqual(avr.commands.count("LMD80"),1)
-                self.assertTrue(s.settings["paused"])
+                self.assertFalse(s.settings["dynamic_naming"])
             finally:
                 stop.set();worker.join(3);avr.close()
 
@@ -542,15 +541,22 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set();worker.join(3);avr.close()
 
-    def test_initial_pause_monitors_without_renaming(self):
+    def test_naming_off_monitors_without_renaming(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300,paused=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,interval=300,dynamic_naming=False)
             m=Manager(s);stop=threading.Event()
             t=threading.Thread(target=m.run,args=(stop,),daemon=True);t.start()
             try:
-                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.status["connected"]))
                 self.assertEqual(avr.connections,1)
+                with s.lock:
+                    s.settings["paused"]=True;m.stop_communication()
+                self.assertTrue(wait_for(lambda:avr.conn is None))
+                with s.lock:
+                    s.settings["paused"]=False;m.cancel_tests()
+                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="monitoring"))
+                self.assertFalse(s.settings["dynamic_naming"])
                 avr.name="External";avr.push(avr.display())
                 self.assertTrue(wait_for(lambda:m.status["display"].startswith("External")))
                 self.assertEqual([c for c in avr.commands if c.startswith("sNMCSL")],[])
@@ -558,13 +564,13 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set();t.join(2);avr.close()
 
-    def test_paused_cold_start_and_external_disconnect_with_partial_audio(self):
+    def test_read_only_cold_start_and_external_disconnect_with_partial_audio(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
             avr.audio="IFA,,,,Dolby Audio - Surr,5.1.4 ch,"
             avr.menu="Volume   -32.0"
             speakers={"FL","C","FR","SL","SR","SW","HL","HR"}
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,dynamic_naming=False)
             m=Manager(s);m.update_wireless({"mode":"mirror","hide_volume":True})
             stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True)
@@ -582,7 +588,7 @@ class TestPush(unittest.TestCase):
                 # The captured burst repeated the same incomplete IFA before FLD.
                 with avr.lock:
                     avr.conn.sendall(frame(avr.audio)*5)
-                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.audio_retries==2))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.audio_retries==2))
                 self.assertLessEqual(avr.commands.count("IFAQSTN"),3)
                 self.assertEqual(avr.commands.count("FLDQSTN"),1)
                 m.set_capture(True)
@@ -590,7 +596,7 @@ class TestPush(unittest.TestCase):
                 self.assertTrue(wait_for(lambda:not m.status["connected"],1))
                 self.assertTrue(m.display_snapshot()["reconnecting"])
                 avr.menu="    \x12\x13 DSur   "
-                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="paused" and m.audio_retries==2))
+                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="monitoring" and m.audio_retries==2))
                 for panel in (m.snapshot()["status"],m.display_snapshot()):
                     self.assertEqual(panel["native_display"],avr.menu)
                     self.assertTrue(speakers | {"SURR"} <= set(panel["panel_indicators"]))
@@ -600,13 +606,13 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(avr.commands.count("FLDQSTN"),2)
                 self.assertFalse(any(c.startswith("sNMCSL") for c in avr.commands))
                 self.assertTrue(worker.is_alive())
-                self.assertTrue(s.settings["paused"])
+                self.assertFalse(s.settings["dynamic_naming"])
             finally:
                 stop.set();worker.join(3);avr.close()
 
     def test_partial_audio_does_not_drop_reconnecting_mirror(self):
         with TemporaryDirectory() as td:
-            s=Store(Path(td));s.settings.update(paused=True)
+            s=Store(Path(td));s.settings.update(dynamic_naming=False)
             m=Manager(s);m.update_wireless({"mode":"mirror"})
             m.status.update(connected=True,power="on",active="10")
             now=time.monotonic()
@@ -626,13 +632,13 @@ class TestPush(unittest.TestCase):
     def test_capture_passive_and_disconnect_recovery(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()
-            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,paused=True)
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,dynamic_naming=False)
             s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
             m=Manager(s);m.update_wireless({"mode":"info"})
             stop=threading.Event()
             worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
             try:
-                self.assertTrue(wait_for(lambda:m.status["operation"]=="paused" and m.status["connected"]))
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.status["connected"]))
                 sent=list(avr.commands)
                 m.set_capture(True)
                 raw="FLD2020202012132044537572202020"
@@ -647,7 +653,7 @@ class TestPush(unittest.TestCase):
                 with avr.lock: avr.conn.shutdown(socket.SHUT_RDWR)
                 self.assertTrue(wait_for(lambda:not m.status["connected"],1))
                 self.assertTrue(m.display_snapshot()["reconnecting"])
-                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="paused",3))
+                self.assertTrue(wait_for(lambda:avr.connections==2 and m.status["operation"]=="monitoring",3))
                 self.assertTrue(worker.is_alive())
                 self.assertEqual(m.display_snapshot()["info"],"\x12\x13Atmos/TrueHD")
                 self.assertEqual(len(captured()),2)

@@ -104,7 +104,13 @@ assert.equal(receiverControls({...remoteState,power:"standby"},{host:"receiver"}
 console.log("PASS: remote key order, Main zone, readback and offline controls");
 
 assert(!source.includes("section-help"));
-assert(source.includes('help("Display Type"'));
+assert(source.includes('help("Dynamic Input Naming Mode"'));
+assert(source.includes('name="dynamic_naming"'));
+assert(source.includes('dynamic_naming:f.dynamic_naming.checked'));
+assert(source.includes('paused:!state.settings.paused'));
+assert(source.indexOf("Core Options")<source.indexOf("Backup and restore"));
+assert(source.indexOf("Backup and restore")<source.indexOf("<h2>Dynamic Input</h2>"));
+assert(!source.includes("<details"));
 assert(!source.includes('Physical display width'));
 assert(!source.includes('f.display_width'));
 assert(!source.includes('Input name limit'));
@@ -113,9 +119,11 @@ assert(source.includes("Save All Changes','Saves pending edits"));
 assert(source.includes("aria-expanded"));
 console.log("PASS: per-feature help and hidden internal display width");
 
-const timingFn=source.slice(source.indexOf("function bindDisplayTiming("),source.indexOf("function render()"));
+const timingFn=source.slice(source.indexOf("function mappedNameLabel("),source.indexOf("function render()"));
 vm.runInContext(timingFn+`
 const form={elements:{show_original_before_switch:{checked:false},show_display_type_briefly:{checked:false}}};
+assert.equal(mappedNameLabel("CODEC"),"Show Audio Codec Name briefly");
+assert.equal(mappedNameLabel("LISTENING_MODE"),"Show Listening Mode Name briefly");
 bindDisplayTiming(form);
 const a=form.elements.show_original_before_switch,b=form.elements.show_display_type_briefly;
 a.checked=true;a.onchange();assert(a.checked&&!b.checked);
