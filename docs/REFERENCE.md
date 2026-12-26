@@ -21,6 +21,16 @@ Display mode, font, colors, inactive icon brightness, wrap and volume preference
 
 The page uses the authenticated, read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. Use Pause to suspend automatic renaming while retaining monitoring. The screen stays black on standby or loss of receiver status. Only a detected transition from standby to on plays the two-second splash. Opening an already active display does not simulate a new power-on.
 
+### Troubleshooting: Wireless Display won’t go fullscreen on iPhone
+
+If tapping the display in Chrome leaves the address bar visible, the browser may not support fullscreen for this page. OCD can fill the available screen space but can’t force the browser controls to disappear.
+
+1. Open `/display` on your OCD server in Chrome. Add the display page itself, not the dashboard.
+2. Tap **Share** → **Add to Home Screen**. Enable **Open as Web App** if offered, then tap **Add**.
+3. Launch the display from its Home Screen icon. If the option is missing or the shortcut opens a regular browser tab, repeat these steps in Safari with **Open as Web App** enabled.
+
+A web app can hide the browser toolbar, but iOS may still show the home indicator. See [Chrome’s instructions](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DiOS&hl=en) and [Apple’s Safari guide](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios).
+
 ## Authentication
 
 Authentication is enabled by default with **admin / admin** on initial startup. Change these credentials immediately in Settings → WebUI authentication; do not expose OCD directly to the internet. Set `REQUIRE_AUTH=False` to disable it on first initialization. Environment variables initialize authentication only if `/config/auth.json` does not exist; saved values take precedence thereafter.
