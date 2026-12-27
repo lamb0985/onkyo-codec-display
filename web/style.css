@@ -103,7 +103,8 @@
  .receiver-selectors .field label{font-size:12px}
 }
 @container(max-width:370px){
- .remote-keys button,.remote-keys .key-label{font-size:9px;padding:1px}
+ .remote-keys button,.remote-keys .key-label{font-size:9px;padding:1px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+ .remote-keys button[data-remote="movie"]{letter-spacing:-.2px}
  .remote-keys .arrow,.remote-keys .step{font-size:18px}
  .remote-zones{gap:4px}
  .remote-zones label{font-size:9px}
