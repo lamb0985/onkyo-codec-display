@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.41: keep lit text, Dolby cells and dB stationary when toggling empty characters. Restore the original Dot matrix pixel size.
+
 - 0.2.40: add empty character cells and inactive brightness controls to Dashboard and Wireless Display. Keep text inside the cells across fonts. Remove the separate dashboard volume meter and empty-panel dash; retain the receiver readout and volume keys.
 
 - 0.2.39: separate Pause/Resume receiver monitoring from dynamic input naming. Group the expanded Settings page into Core Options and Dynamic Input. Preserve disabled naming when upgrading older paused configurations.
