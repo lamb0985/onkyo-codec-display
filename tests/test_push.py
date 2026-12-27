@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from app import Manager, Store, PushReceiver, Receiver
+from unittest.mock import patch
 
 def frame(message):
     payload=("!1"+message+"\x1a\r\n").encode()
@@ -28,6 +29,7 @@ class MockAVR:
         self.conn=None;self.commands=[];self.command_times=[];self.connections=0;self.name="Atmos"
         self.audio="IFAHDMI 1,Dolby Atmos/TrueHD,48 kHz,,Dolby Atmos,5.1.4 ch,"
         self.mode_accept=True; self.mode_transition=False; self.echo_name=True; self.mode_push_only=False; self.stale_name_reads=0; self.prior_name=None; self.menu=None; self.active="10"; self.power="01"; self.cable_name="CableBox"
+        self.withhold=set()
         self.lock=threading.Lock()
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
@@ -96,7 +98,7 @@ class MockAVR:
                             self.prior_name=self.name
                             self.name=cmd[len("sNMCSLBD NM"):].strip()
                             if self.echo_name: response=self.display()
-                        if response: self.push(response)
+                        if response and cmd not in self.withhold: self.push(response)
             except (ConnectionError,OSError): pass
             finally:
                 self.conn=None;conn.close()
@@ -428,6 +430,42 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(s.inputs["01"]["original_name"],"CableBox")
             finally:
                 stop.set();worker.join(3);avr.close()
+
+    @patch("app.WAKE_RETRY",.08)
+    def test_slow_wake_keeps_native_display_and_never_replays_power(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR(); avr.power="00"; avr.name="Volume"
+            avr.audio="IFAHDMI 1,Multich PCM,48 kHz,2.0 ch,Dolby Audio - Surr,5.1.4 ch,"
+            s=Store(Path(td)); s.settings.update(host="127.0.0.1",port=avr.port,dynamic_naming=False,menu_protection=True)
+            m=Manager(s); m.update_wireless({"mode":"mirror"})
+            stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True)
+            try:
+                worker.start()
+                self.assertTrue(wait_for(lambda:m.status["power"]=="standby"))
+                avr.withhold.update(("PWR01","PWRQSTN","IFAQSTN","SLIQSTN"))
+                with s.lock: m.queue_control({"action":"power","value":"on"})
+                self.assertTrue(wait_for(lambda:avr.commands.count("PWRQSTN")>=3,2))
+                avr.push("DIM00")
+                avr.push("FLD566F6C756D652020202D33322E30")
+                self.assertTrue(wait_for(lambda:m.wake_line is not None,1))
+                self.assertEqual(m.display_snapshot()["power"],"standby")
+                avr.push("PWR01")
+                self.assertTrue(wait_for(lambda:m.display_snapshot().get("native_display")=="Volume   -32.0",1))
+                avr.push("SLI10")
+                self.assertTrue(wait_for(lambda:avr.commands.count("IFAQSTN")>=2,2))
+                for panel in (m.snapshot()["status"],m.display_snapshot()):
+                    self.assertEqual(panel["native_display"],"Volume   -32.0")
+                    self.assertEqual(panel["power"],"on")
+                avr.push("MVL64")
+                avr.push(avr.audio)
+                self.assertTrue(wait_for(lambda:m.status["audio_format"]=="Multich PCM" and not m.wake_until,1))
+                self.assertEqual(m.display_snapshot()["native_display"],"Volume   -32.0")
+                self.assertEqual(avr.commands.count("PWR01"),1)
+                self.assertEqual(avr.connections,1)
+                self.assertFalse(any(c.startswith("sNMCSL") for c in avr.commands))
+            finally:
+                stop.set(); worker.join(2); avr.close()
 
     def test_dashboard_controls_standby_input_and_pause(self):
         with TemporaryDirectory() as td:

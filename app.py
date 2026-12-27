@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.44"
+VERSION = "0.2.45"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -19,6 +19,8 @@ MAX_DISPLAY_SECONDS = 300
 MODE_TRANSITION_SECONDS = 8
 MODE_VERIFY_INTERVAL = 0.2
 CONTROL_WAKE_INTERVAL = 0.05
+WAKE_WINDOW = 30.0
+WAKE_RETRY = 2.0
 WEB = Path(__file__).parent / "web"
 CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
@@ -888,6 +890,7 @@ class Manager:
         self.event_due=None; self.event_budget=0; self.menu_busy=False; self.power_off=False
         self.last_event_time=0
         self.display_wakeup=0
+        self.clear_wake()
         self.original_transition=None; self.last_write_started=0
         self.brief_display=None; self.brief_seen=None
         self.control_request=None; self.control_inputs=dict(CONTROL_INPUTS)
@@ -901,6 +904,25 @@ class Manager:
         self.dimmer_queried=False
         self.reconnect_display=None
         self.pure_until=None; self.pure_message=""; self.pure_raw=""
+    def clear_wake(self):
+        self.wake_until=0
+        self.wake_due={}
+        self.wake_line=None
+
+    def wake_read_pending(self,r,code):
+        # During startup, let the normal receive loop handle replies and pushes.
+        # A missing status must not block FLD updates or tear down the socket.
+        if not self.wake_until or not isinstance(r,PushReceiver): return False
+        if code!="PWR" and code in r.values: return False
+        now=time.monotonic()
+        if now>=self.wake_due.get(code,0):
+            r.transmit(code+"QSTN")
+            self.wake_due[code]=now+WAKE_RETRY
+        if code!="PWR":
+            self.event_due=min(self.wake_until,self.wake_due[code])
+            self.event_budget=max(1,self.event_budget)
+        return True
+
     def reset_panel_reports(self):
         self.dimmer_queried=False
         for key in ("dimmer","ZPW","PW3","sleep","speaker_route","network_link","usb_ports","net_title","video_input"):
@@ -929,6 +951,7 @@ class Manager:
     def stop_communication(self):
         # Caller holds store.lock. Disconnect; preview cleanup is deferred until Resume.
         self.cancel_tests()
+        self.clear_wake()
         self.control_request=None
         self.clear_mode_overlay()
         while not self.actions.empty():
@@ -1012,6 +1035,18 @@ class Manager:
         try:
             # Explicit user controls are not automatic rename operations.
             # Use the existing connection and never retry an unconfirmed write.
+            if command=="PWR00": self.clear_wake()
+            if command=="PWR01" and self.power_off and isinstance(r,PushReceiver):
+                # Power On is a write, never a retry. Only query its status.
+                r.transmit(command)
+                now=time.monotonic()
+                self.clear_wake()
+                self.wake_until=now+WAKE_WINDOW
+                self.wake_due["PWR"]=now+WAKE_RETRY
+                self.note("Waiting for receiver power-on confirmation","settling")
+                with self.store.lock:
+                    if self.control_request is request: self.control_request=None
+                return True
             reply=r.send(command)
             if reply!=command: raise RuntimeError("Receiver returned "+repr(reply))
             if command.startswith("SLI"):
@@ -1203,6 +1238,7 @@ class Manager:
 
         # Only presentation uses partial reports. Source checks and writes
         # continue to require the live, complete receiver readings.
+        if usable_audio(fields) or pure_audio(mode): self.clear_wake()
         self.status.update(panel_audio=fields,audio_format=fields[1] if len(fields)>1 else "",
                            listening_mode=fields[4] if len(fields)>4 else "",
                            output_channels=fields[5] if len(fields)>5 else "")
@@ -1214,7 +1250,9 @@ class Manager:
     def _handle_push(self,message,now,settings,inputs):
         if self.store.settings["paused"]: return
         code=message[:3]; value=message[3:]
-        if self.power_off and code!="PWR": return
+        if self.power_off and code!="PWR":
+            if self.wake_until and code=="FLD": self.wake_line=message
+            return
         if code in ("OSD","DIF"): self.wake_pure(now)
         if code in ("SLI","PWR"):
             self.wireless_audio_due=None; self.wireless_audio_retries=0
@@ -1228,7 +1266,9 @@ class Manager:
                 self.status.pop("net_title",None)
                 self.status.pop("video_input",None)
                 self.blank_due=None; self.blank_retries=0
-                self.status.update(display="",display_hex="")
+                # The first input report can arrive after the startup FLD.
+                if not (self.wake_until and self.status.get("active") is None):
+                    self.status.update(display="",display_hex="")
                 self.audio_retries=0
                 if pure_audio(self.status.get("listening_mode","")):
                     self.wake_pure(now)
@@ -1294,13 +1334,17 @@ class Manager:
         elif code=="PWR":
             if value not in ("00","01"): return
             was_off=self.power_off
+            if was_off and self.wake_until and value=="00": return
             self.power_off=value=="00"
+            if self.power_off: self.clear_wake()
             if self.power_off and not was_off:
                 self.shutdown_dimmer=self.status.get("dimmer")
             elif not self.power_off:
                 self.shutdown_dimmer=None
             if was_off and not self.power_off:
                 self.display_wakeup+=1
+                if self.wake_until: self.log("Receiver control confirmed: PWR01")
+                self.wake_until=now+WAKE_WINDOW
             self.status["power"]="standby" if self.power_off else "on"
             if self.power_off: self.reconnect_display=None
             if self.power_off:
@@ -1322,6 +1366,9 @@ class Manager:
                 self.status["active"]=None
                 if self.transport:
                     for key in ("FLD","SLI","IFA","LMD","MVL",*PANEL_REPORTS): self.transport.values.pop(key,None)
+                    if self.wake_line:
+                        self.transport.remember(self.wake_line,notify=True)
+                self.wake_line=None
         elif code=="MVL":
             previous=self.status.get("volume","")
             if re.fullmatch(r"[0-9A-Fa-f]{2}",value) and re.fullmatch(r"[0-9A-Fa-f]{2}",previous) and value.upper()!=previous.upper():
@@ -1615,11 +1662,13 @@ class Manager:
         first_display=None; observed_current=None; audio=None
         pushed=isinstance(r,PushReceiver)
         if pushed and settings["menu_protection"] and (settings["dynamic_naming"] or self.manual_work()):
+            if self.wake_read_pending(r,"FLD"): return
             first_display=r.observed_display()
             self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
             if not first_display:
                 # Pure Audio can already be selected on startup. A blank
                 # display still blocks all writes, even if IFA is unavailable.
+                if self.wake_read_pending(r,"IFA"): return
                 audio=r.observed("IFA")
                 fields=audio[3:].split(",")
                 if len(fields)>4 and pure_audio(fields[4]):
@@ -1631,6 +1680,7 @@ class Manager:
                 if self.classify_mode_overlay(first_display,time.monotonic()): return
                 self.menu_busy=True; self.reset_observation()
                 self.note(f"Menu protection: display busy ({first_display!r}); waiting for receiver update","menu_protection"); return
+        if self.wake_read_pending(r,"SLI"): return
         active=(r.observed("SLI") if pushed else r.send("SLIQSTN"))[3:].upper()
         if pushed and settings["menu_protection"] and (settings["dynamic_naming"] or self.manual_work()):
             self.status["active"]=active
@@ -1651,9 +1701,11 @@ class Manager:
         if pushed and automatic_paused and not self.manual_work():
             self.status.update(connected=True,active=active)
             if first_display is None:
+                if self.wake_read_pending(r,"FLD"): return
                 first_display=r.observed_display()
                 self.track_display(first_display,time.monotonic(),r.values.get("FLD","")[3:])
             self.state_changed()
+        if not audio and self.wake_read_pending(r,"IFA"): return
         audio=audio or (r.observed("IFA") if pushed else r.send("IFAQSTN")); fields=audio[3:].split(",")
         if not usable_audio(fields) and time.monotonic()<self.mode_overlay_until and not (len(fields)>4 and pure_audio(fields[4])):
             # Never rename based on a transient/incomplete signal.
@@ -1902,6 +1954,7 @@ class Manager:
                     self.wireless_audio_due=None; self.wireless_audio_retries=0
                     self.pure_until=None
                     self.status.update(active=None,power="unknown",panel_audio=[],muted=None,volume="",volume_until=0,wifi=False,auto_standby=None,display="",display_hex="",audio_format="",listening_mode="",output_channels="")
+                    self.clear_wake()
                     self.menu_busy=False; self.power_off=False; self.original_transition=None; self.reset_observation()
                     self.clear_mode_overlay()
                     if self.brief_display is None: self.brief_seen=None
@@ -1939,6 +1992,11 @@ class Manager:
                 now=time.monotonic()
                 if self.control_request is not None:
                     if self.process_control(transport,settings): continue
+                if self.wake_until and now>=self.wake_until:
+                    if self.power_off:
+                        self.note("Receiver control not confirmed: PWR01 (power-on timed out)","waiting")
+                    self.clear_wake()
+                if self.power_off and self.wake_read_pending(transport,"PWR"): continue
                 if self.pure_until is not None and now>=self.pure_until:
                     self.pure_until=None; self.state_changed()
                 if self.blank_due is not None and now>=self.blank_due and not self.power_off:
@@ -1957,6 +2015,7 @@ class Manager:
                     normal=self.mode_readback and self.pushed_display_normal(display,settings,self.store.snapshot()["inputs"])
                     self.mode_readback=False
                     if (not self.power_off and (not display or (normal and not self.menu_busy)) and not pure_audio(self.status.get("listening_mode",""))):
+                        if self.wake_read_pending(transport,"IFA"): continue
                         self.wireless_audio_retries+=1
                         reply=transport.send("IFAQSTN")
                         self.handle_push(reply,time.monotonic(),settings,self.store.snapshot()["inputs"])
@@ -1997,7 +2056,7 @@ class Manager:
                     else:
                         self.follow_up(time.monotonic(),settings)
                 elif (self.event_due is None and not transport.events and not manual
-                      and self.control_request is None and self.status["power"]=="on"
+                      and self.control_request is None and self.status["power"]=="on" and not self.wake_until
                       and not self.power_off and not self.menu_busy and self.overlay_due is None
                       and self.wireless_audio_due is None and not pure_audio(self.status.get("listening_mode",""))
                       and now-transport.last_audio_at>=settings["audio_poll_seconds"]):
