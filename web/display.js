@@ -135,7 +135,8 @@ function startDisplay(){
   if(view==="splash"){draw();return}
   if(view!=="panel")return;
   const next=status.wireless||wirelessDefaults;
-  const changed=appearance.mode!==next.mode||appearance.font!==next.font||appearance.wrap!==next.wrap||
+  const changed=appearance.show_empty!==next.show_empty||appearance.inactive_brightness!==next.inactive_brightness||
+    appearance.mode!==next.mode||appearance.font!==next.font||appearance.wrap!==next.wrap||
     appearance.text_color!==next.text_color||appearance.indicator_color!==next.indicator_color;
   if(changed||wasHidden){
    panel.style.setProperty("--indicator-color",next.indicator_color||wirelessDefaults.indicator_color);
@@ -143,7 +144,8 @@ function startDisplay(){
   }
   appearance=next;
   loadDisplayFont(next.font,()=>{if(appearance.font===next.font&&!panel.hidden)draw()});
-  const [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
+  let [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
+  if(nextLabel==="—"&&status.native_display!=="—"&&!nextLevel)nextLabel="";
   const line=nextLabel+(nextLevel?" "+nextLevel:"");
   const native_display=!nextLevel&&(nextLabel===status.native_display||
     (appearance.mode==="info"&&nextLabel===status.info))?nextLabel:"";

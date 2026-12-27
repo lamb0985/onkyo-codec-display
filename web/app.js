@@ -84,13 +84,45 @@ function remoteMarkup(s,disabled,known){
   '<label title="Main zone only"><input type="radio" name="zone" disabled>Zone 2</label>'+
   '<label title="Main zone only"><input type="radio" name="zone" disabled>Zone 3</label></div></div>';
 }
-function volumeMarkup(s){
- const value=s.volume_db;
- const numeric=value!=null&&value!=="Min"&&Number.isFinite(Number(value));
- const width=numeric?Math.max(0,Math.min(100,Number(value)+82)):0;
- return '<div class="volume"><span>'+e(numeric?String(value).replace("-","−"):value||"—")+'</span>'+
-  (numeric?' <span class="unit">dB</span>':'')+'</div>'+
-  '<div class="meter" aria-hidden="true"><i style="width:'+width+'%"></i></div>';
+const dashboardDefaults={inactive_brightness:100,show_empty:true};
+function dashboardAppearance(){
+ try{
+  const saved=JSON.parse(localStorage.getItem("ocd-dashboard-appearance"));
+  if(typeof saved?.show_empty==="boolean"&&Number.isInteger(saved.inactive_brightness)&&
+     saved.inactive_brightness>=0&&saved.inactive_brightness<=100)return saved;
+ }catch{}
+ return {...dashboardDefaults};
+}
+let dashboardDisplay=dashboardAppearance();
+function inactiveControls(scope){
+ const id=scope+"-brightness",empty=scope+"-show-empty";
+ return '<div class="field"><label for="'+id+'">'+fieldHelp("Inactive icon brightness","Adjust inactive icons and empty dots. Zero hides both.")+'</label>'+
+  '<div class="row"><input type="range" class="inactive-brightness" id="'+id+'" min="0" max="100" step="1">'+
+  '<output class="inactive-brightness-value" for="'+id+'" id="'+id+'-value"></output></div></div>'+
+  '<div class="wireless-wrap"><label for="'+empty+'"><input type="checkbox" id="'+empty+'"> Show empty characters</label>'+
+  help("Show empty characters","Show the dim dot pattern in unused display positions.")+'</div>';
+}
+function syncInactive(scope,appearance){
+ const slider=$("#"+scope+"-brightness");
+ if(!slider.matches(":active"))slider.value=appearance.inactive_brightness;
+ $("#"+scope+"-brightness-value").textContent=slider.value+"%";
+ $("#"+scope+"-show-empty").checked=appearance.show_empty;
+}
+function bindInactive(scope){
+ const local=scope==="dashboard",slider=$("#"+scope+"-brightness");
+ function change(edit){
+  if(!local)return saveWireless(edit);
+  Object.assign(dashboardDisplay,edit);
+  try{localStorage.setItem("ocd-dashboard-appearance",JSON.stringify(dashboardDisplay))}catch{}
+  updateDashboardPanel(state.status);
+ }
+ slider.oninput=()=>{
+  $("#"+scope+"-brightness-value").textContent=slider.value+"%";
+  if(local)change({inactive_brightness:slider.valueAsNumber});
+ };
+ slider.onchange=()=>{if(!local)change({inactive_brightness:slider.valueAsNumber})};
+ $("#"+scope+"-show-empty").onchange=ev=>change({show_empty:ev.target.checked});
+ if(local)syncInactive(scope,dashboardDisplay);
 }
 function receiverControls(s,c){
  const disabled=(c.paused||!c.host||s.control_pending||pendingMode(s))?" disabled":"";
@@ -99,7 +131,7 @@ function receiverControls(s,c){
  return '<div class="receiver-controls" id="receiver-control-panel">'+
  '<div class="receiver-selectors"><div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works with automatic naming off. Resume monitoring before using receiver controls.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div>'+
  '<div class="field"><div class="help-label"><label for="receiver-mode">Listening Mode</label>'+help("Listening Mode","Options are filtered by input codec and channel count for the TX-RZ50. Speaker layout and receiver settings may further restrict them. The receiver confirms the actual mode.")+'</div><select id="receiver-mode" data-source="'+e(JSON.stringify(s.mode_source||null))+'"'+disabled+(known!=="on"||!s.mode_source||!s.listening_modes?.length?" disabled":"")+'>'+listeningModeOptions(s)+'</select></div>'+
- '<div class="field"><span class="volume-label">Volume</span><div id="receiver-volume">'+volumeMarkup(s)+'</div></div>'+
+ inactiveControls("dashboard")+
  '<p id="control-result" class="muted" role="status">'+e(modeResult(s))+'</p></div>'+
  remoteMarkup(s,disabled,known)+'</div>';
 }
@@ -140,12 +172,11 @@ function fontOptions(dashboard=false){
 }
 function updateWireless(){
  if(wirelessPending||!$("#wireless-mode"))return;
- const {inactive_brightness,mode,font,wrap,hide_volume,text_color,indicator_color}={...wirelessDefaults,...state.wireless};
+ const appearance={...wirelessDefaults,...state.wireless};
+ const {mode,font,wrap,hide_volume,text_color,indicator_color}=appearance;
  if($("#wireless-text-color").value!==text_color)$("#wireless-text-color").value=text_color;
  if($("#wireless-indicator-color").value!==indicator_color)$("#wireless-indicator-color").value=indicator_color;
- const slider=$("#wireless-brightness");
- if(!slider.matches(":active")&&slider.value!==String(inactive_brightness))slider.value=inactive_brightness;
- $("#wireless-brightness-value").textContent=slider.value+"%";
+ syncInactive("wireless",appearance);
  $("#wireless-hide-volume").disabled=mode==="mirror";
  const choice=$("#wireless-mode"),type=$("#wireless-font"),wordWrap=$("#wireless-wrap");
  if(choice.value!==mode)choice.value=mode;
@@ -186,13 +217,14 @@ function drawDashboardReadout(){
  const readout=$("#front-panel pre");
  const native=!!readout.dataset.cells;
  const label=native?decodeURIComponent(readout.dataset.cells):readout.textContent;
- drawVfd(canvas,label,"",false,{font:$("#dashboard-font").value,wrap:false,unit:readout.dataset.unit,native,fixed:true,receiverStyle:true});
+ drawVfd(canvas,label,"",false,{...dashboardDisplay,font:$("#dashboard-font").value,wrap:false,unit:readout.dataset.unit,native,fixed:true,receiverStyle:true});
 }
 function updateDashboardPanel(s){
- const front=$("#front-panel"),markup=panelMarkup(s,{dashboard:true});
- if(front.dataset.markup===markup)return;
+ const front=$("#front-panel"),markup=panelMarkup(s,{dashboard:true,brightness:dashboardDisplay.inactive_brightness});
+ const key=dashboardDisplay.show_empty+":"+markup;
+ if(front.dataset.markup===key)return;
  front.innerHTML=markup;
- front.dataset.markup=markup;
+ front.dataset.markup=key;
  if(s.blackout)return;
  const canvas=document.createElement("canvas");
  canvas.className="vfd";
@@ -220,8 +252,6 @@ function updateDashboard(){
   // Backend validation rejects the old source if it changed in the meantime.
   el.disabled=next.disabled;
  }
- const volume=$("#receiver-volume"),markup=volumeMarkup(s);
- if(volume.dataset.markup!==markup){volume.innerHTML=markup;volume.dataset.markup=markup}
  for(const key of document.querySelectorAll("[data-remote]")){
   const next=template.content.querySelector('[data-remote="'+key.dataset.remote+'"]');
   key.disabled=next.disabled;
@@ -251,8 +281,7 @@ if(page==="wireless"){
  '<label for="wireless-text-color">'+fieldHelp("Text color","Main readout, Dolby glyph and dB label.")+'</label><input type="color" id="wireless-text-color">'+
  '<label for="wireless-indicator-color">'+fieldHelp("Indicator color","Speakers, arrows and non-red icons. Red indicators stay red.")+'</label><input type="color" id="wireless-indicator-color">'+
  '<button id="wireless-reset-colors">Reset colors</button></div>'+
- '<div class="field"><label for="wireless-brightness">'+fieldHelp("Inactive icon brightness","Zero hides inactive icons. Even at 100%, they stay dimmer than active icons.")+'</label>'+
- '<div class="row"><input type="range" id="wireless-brightness" min="0" max="100" step="1" value="0"><output for="wireless-brightness" id="wireless-brightness-value">0%</output></div></div>'+
+ inactiveControls("wireless")+
  '<div class="wireless-wrap"><label for="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
  help("Word wrap","Split long names across lines. Native display lines stay on one row.")+'</div>'+
  '<div class="wireless-wrap"><label for="wireless-hide-volume"><input type="checkbox" id="wireless-hide-volume"> Hide volume unless volume is changed</label>'+
@@ -261,8 +290,7 @@ if(page==="wireless"){
  '<span role="status" id="wireless-status"></span>'+
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
- $("#wireless-brightness").oninput=ev=>$("#wireless-brightness-value").textContent=ev.target.value+"%";
- $("#wireless-brightness").onchange=ev=>saveWireless({inactive_brightness:ev.target.valueAsNumber});
+ bindInactive("wireless");
  $("#wireless-mode").onchange=ev=>saveWireless({mode:ev.target.value});
  $("#wireless-text-color").onchange=ev=>saveWireless({text_color:ev.target.value});
  $("#wireless-indicator-color").onchange=ev=>saveWireless({indicator_color:ev.target.value});
@@ -272,7 +300,7 @@ if(page==="wireless"){
  $("#wireless-hide-volume").onchange=ev=>saveWireless({hide_volume:ev.target.checked});
  updateWireless();
 }
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Receiver display'+help("Receiver display","Bright indicators show reported status. Dim icons mark inactive or unreported positions.")+'</h2><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions(true)+'</select></label></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Receiver display'+help("Receiver display","Bright indicators show reported status. Dim icons mark inactive or unreported positions.")+'</h2><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions(true)+'</select></label></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});bindInactive("dashboard");const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
 if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore turns off automatic naming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and turns off automatic naming until you enable it in Settings.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and turns off automatic naming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and turn off automatic naming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";

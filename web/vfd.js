@@ -73,7 +73,7 @@ function drawDolbyPair(ctx,x,y,pitch,dy=pitch,lean=0,dx=11*pitch/12){
  });
 }
 
-function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false,fixed=false,receiverStyle=false,text_color="#a4edb3"}={}){
+function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false,fixed=false,receiverStyle=false,show_empty=false,inactive_brightness=0,text_color="#a4edb3"}={}){
  const width=canvas.clientWidth,h=canvas.clientHeight;
  if(!width||!h)return;
  const d=Math.min(4,window.devicePixelRatio||1);
@@ -89,13 +89,56 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",n
  const scale=Math.min(w/(31*count),h/(46*rows.length));
  const advance=31*scale,pitch=advance/7,dy=46*scale/8;
  const plain=Object.hasOwn(wirelessFonts,font)&&!["matrix","round","block"].includes(font);
- const letter=plain?cellFont(ctx,font,pitch,dy):null;
+ const letter=plain?cellFont(ctx,font,pitch,show_empty?dy*7/8:dy):null;
  const onkyo=receiverStyle&&(font==="matrix"||(!fixed&&font==="round"));
- const lean=onkyo?dy*Math.tan(7*Math.PI/180):0;
+ const lean=onkyo||show_empty?dy*Math.tan(7*Math.PI/180):0;
+ const opacity=Math.max(0,Math.min(100,inactive_brightness))/300;
  rows.forEach((line,row)=>{
   const chars=Array.from(line);
   const suffix=unit&&row===rows.length-1;
   const x0=(w-chars.length*advance)/2+pitch;
+  if(show_empty){
+   const left=(w-count*advance)/2,top=(h-rows.length*46*scale)/2+row*46*scale;
+   const start=Math.floor((count-chars.length)/2);
+   for(let i=0;i<count;i++){
+    const c=chars[i-start]||" ",x=left+i*advance+pitch,y=top+dy/2;
+    const first=c==="\x12"&&chars[i-start+1]==="\x13";
+    const second=c==="\x13"&&chars[i-start-1]==="\x12";
+    const pattern=first?dolbyCells[0]:second?dolbyCells[1]:onkyo&&c==="0"?"3e4141413e":vfdFont[c];
+    if(c!==" "&&!first&&!second&&(plain||!pattern)){
+     // Fit the ink in a slanted cell, including fallback fonts and overhangs.
+     ctx.save();
+     ctx.transform(1,0,-lean/dy,1,x+3.5*lean,y);
+     ctx.beginPath();ctx.rect(0,0,5*pitch,7*dy);ctx.clip();
+     if(plain)letter(c,0,0);
+     else{
+      ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.fillText(c,2.5*pitch,3.5*dy,5*pitch);
+     }
+     ctx.restore();
+     continue;
+    }
+    const shift=pattern?.match(/../g).some(col=>parseInt(col,16)&128)?1:0;
+    for(let col=0;col<5;col++){
+     const mask=pattern?parseInt(pattern.slice(col*2,col*2+2),16)>>shift:0;
+     for(let bit=0;bit<7;bit++){
+      const lit=!!(mask&(1<<bit));
+      if(!lit&&!opacity)continue;
+      ctx.globalAlpha=lit?1:opacity;
+      const cx=x+(col+.5)*pitch+(3-bit)*lean,cy=y+(bit+.5)*dy;
+      if(font==="round"){
+       ctx.beginPath();ctx.arc(cx,cy,pitch*.42,0,Math.PI*2);ctx.fill();
+      }else{
+       const size=font==="block" ? .93 : .80;
+       ctx.fillRect(cx-size*pitch/2,cy-size*dy/2,size*pitch,size*dy);
+      }
+     }
+    }
+    ctx.globalAlpha=1;
+   }
+   if(suffix)drawUnit(ctx,left+431*scale,top+41*scale,5*scale);
+   return;
+  }
   const descender=!plain&&chars.some(c=>vfdFont[c]?.match(/../g).some(col=>parseInt(col,16)&128));
   const y0=(h-rows.length*46*scale)/2+row*46*scale+dy*(descender ? .04 : .4);
   chars.forEach((c,i)=>{

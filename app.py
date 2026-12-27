@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.39"
+VERSION = "0.2.40"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -526,13 +526,14 @@ def panel_indicators(status,standby_fallback=False):
 
 WIRELESS_FONT_FILES=["roboto","open-sans","lato","montserrat","poppins","inter","oswald","bebas-neue","orbitron","rajdhani","audiowide","exo-2","share-tech-mono","space-mono","ubuntu-mono","ibm-plex-mono","roboto-mono","vt323","press-start-2p","fira-code"]
 WIRELESS_FONTS=("matrix","round","block","mono","sans",*WIRELESS_FONT_FILES)
-WIRELESS_DEFAULTS={"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
+WIRELESS_DEFAULTS={"show_empty":False,"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
 
 def wireless_settings(changes,existing):
     """Merge one client edit. Only the server assigns its order and timestamp."""
-    if not isinstance(changes,dict) or not changes or changes.keys()-{"inactive_brightness","mode","font","wrap","hide_volume","text_color","indicator_color"}:
+    if not isinstance(changes,dict) or not changes or changes.keys()-{"show_empty","inactive_brightness","mode","font","wrap","hide_volume","text_color","indicator_color"}:
         raise ValueError("Invalid wireless setting")
     result={**WIRELESS_DEFAULTS,**existing,**changes}
+    if type(result["show_empty"]) is not bool: raise ValueError("Invalid empty character setting")
     if type(result["inactive_brightness"]) is not int or not 0<=result["inactive_brightness"]<=100:
         raise ValueError("Inactive icon brightness must be 0–100")
     if result["mode"] not in ("mirror","listening","codec","info"):
@@ -569,6 +570,7 @@ class Store:
         self.wireless={**WIRELESS_DEFAULTS,**self.load("wireless.json",{})}
         self.wireless.pop("enabled",None)  # obsolete; never change manual Pause
         if self.wireless["font"] not in WIRELESS_FONTS: self.wireless["font"]="matrix"
+        if type(self.wireless["show_empty"]) is not bool: self.wireless["show_empty"]=False
         brightness=self.wireless["inactive_brightness"]
         if type(brightness) is not int or not 0<=brightness<=100: self.wireless["inactive_brightness"]=0
         for key in ("text_color","indicator_color"):

@@ -82,13 +82,14 @@ class WirelessSyncTests(unittest.TestCase):
                 self.assertGreater(latest["updated_at_ms"],0)
                 self.assertEqual((latest["mode"],latest["font"],latest["wrap"]),("codec","round",False))
                 self.assertEqual(post({"mode":"codec"},phone)[0]["wireless"],latest)
-                for invalid in ({"enabled":True},{"enabled":False},{"inactive_brightness":True},{"inactive_brightness":101},{"inactive_brightness":-1},{"inactive_brightness":1.2},{"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{"text_color":"#123"},{"indicator_color":"red"},{"text_color":None},{}):
+                for invalid in ({"show_empty":1},{"show_empty":"yes"},{"enabled":True},{"enabled":False},{"inactive_brightness":True},{"inactive_brightness":101},{"inactive_brightness":-1},{"inactive_brightness":1.2},{"mode":"unknown"},{"wrap":1},{"font":"bad"},{"updated_at_ms":1},{"text_color":"#123"},{"indicator_color":"red"},{"text_color":None},{}):
                     post(invalid,phone,expected=400)
                 self.assertEqual(manager.snapshot()["wireless"],latest)
                 latest=post({"hide_volume":True},phone)[0]["wireless"]
                 self.assertTrue(receive()["wireless"]["hide_volume"])
-                latest=post({"mode":"info","font":"orbitron","inactive_brightness":60},phone)[0]["wireless"]
+                latest=post({"mode":"info","font":"orbitron","inactive_brightness":60,"show_empty":True},phone)[0]["wireless"]
                 self.assertEqual(receive()["wireless"],latest)
+                self.assertTrue(latest["show_empty"])
                 self.assertEqual(latest["inactive_brightness"],60)
                 self.assertEqual(len(WIRELESS_FONTS),25)
                 self.assertFalse(store.settings["paused"])

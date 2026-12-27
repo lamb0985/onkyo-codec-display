@@ -155,6 +155,30 @@ for(const font of ["matrix","round"]){
  assert.equal(points.length,16);
  assert.ok(points[0][0]>points[4][0]&&points[0][2]<points[0][3]);
 }
+// Lit pixels and dim pixels must share the same 14-cell geometry.
+const grid=(line,font="matrix",brightness=60)=>{
+ const dots=[],labels=[];
+ const ctx={scale(){},save(){},restore(){},translate(){},transform(){},beginPath(){},clip(){},arc(x,y,r){this.fillRect(x-r,y-r,r*2,r*2)},fill(){},
+  rect(...r){labels.push(r)},fillText(){},measureText(){return {width:50}},
+  fillRect(...r){dots.push([this.globalAlpha,...r])}};
+ drawVfd({clientWidth:439,clientHeight:46,getContext:()=>ctx},line,"",false,
+  {font,show_empty:true,inactive_brightness:brightness,receiverStyle:true,fixed:true});
+ return {dots,labels};
+};
+for(const font of Object.keys(wirelessFonts)){
+ const empty=grid("",font).dots;
+ assert.equal(empty.length,14*5*7);
+ assert.ok(empty.every(([alpha,x,y,w,h])=>alpha===.2&&x>=0&&x+w<=434&&y>=0&&y+h<=46));
+ for(const line of ["Volume   -32.0","Stereo",pair+" Atmos","Game-RPG","DTS Neural:X"]){
+  const {dots,labels}=grid(line,font);
+  assert.equal(dots.length+labels.length*35,490);
+  const positions=new Set(empty.map(p=>p.slice(1).join(",")));
+  assert.ok(dots.every(p=>positions.has(p.slice(1).join(","))));
+  assert.ok(labels.every(([x,y,w,h])=>x===0&&y===0&&Math.abs(w-5*31/7)<1e-8&&Math.abs(h-7*46/8)<1e-8));
+ }
+ assert.equal(grid("",font,0).dots.length,0);
+ assert.equal(grid(pair,font,0).dots.length,44);
+}
 const pure={...status,power:"on",pure_audio:true,display:"Pure Audio"};
 assert.equal(wirelessReadout(pure,{mode:"codec"},true)[0],"Pure Audio");
 assert(!panelMarkup({...pure,blackout:true}).includes("<pre"));

@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.40: add empty character cells and inactive brightness controls to Dashboard and Wireless Display. Keep text inside the cells across fonts. Remove the separate dashboard volume meter and empty-panel dash; retain the receiver readout and volume keys.
+
 - 0.2.39: separate Pause/Resume receiver monitoring from dynamic input naming. Group the expanded Settings page into Core Options and Dynamic Input. Preserve disabled naming when upgrading older paused configurations.
 
 - 0.2.38: run wireless display alongside automatic naming, with Pause/Resume controlling naming. Add adjustable inactive icon brightness and 25 locally available fonts fitted to the TX-RZ50 readout. Dot matrix remains the default.

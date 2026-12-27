@@ -93,9 +93,11 @@ const remoteState={connected:true,power:"on",active:"10",control_inputs:{"10":"V
 const remoteHTML=receiverControls(remoteState,{host:"receiver"});
 const labels=Array.from(remoteHTML.matchAll(/<(?:button|span) [^>]*>([^<]+)<\\/(?:button|span)>/g),m=>m[1]);
 assert.deepEqual(labels.slice(-21),["Power On","Power Off","Mute","Q. Menu","↑","Info","←","Enter","→","Setup","↓","Return","−","(SEL.)","+","−","(VOL.)","+","Movie/TV","Music","Game"]);
-assert(remoteHTML.indexOf('id="receiver-mode"')<remoteHTML.indexOf('id="receiver-volume"'));
-assert(remoteHTML.indexOf('id="receiver-volume"')<remoteHTML.indexOf('class="remote-keys"'));
-assert(remoteHTML.includes('−32.0'));
+assert(remoteHTML.indexOf('id="receiver-mode"')<remoteHTML.indexOf('class="remote-keys"'));
+assert(!remoteHTML.includes('id="receiver-volume"')&&!remoteHTML.includes('−32.0'));
+assert(remoteHTML.includes('id="dashboard-brightness"')&&remoteHTML.includes('id="dashboard-show-empty"'));
+assert(panelMarkup({connected:true,power:"standby",display:"—"},{dashboard:true}).includes('data-unit=""></pre>'));
+assert(panelMarkup({connected:true,power:"on",native_display:"Volume   -32.0"},{dashboard:true}).includes('Volume   -32.0'));
 assert(remoteHTML.includes('aria-pressed="true"'));
 assert.equal(remoteHTML.match(/name="zone" disabled/g).length,2);
 assert.equal(receiverControls({...remoteState,connected:false},{host:"receiver"}).match(/data-remote="[^"]+"[^>]* disabled/g).length,17);
