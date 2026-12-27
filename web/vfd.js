@@ -44,7 +44,8 @@ function cellFont(ctx,font,pitch,dy){
  const weight=font==="mono"||font==="sans"?600:400;
  ctx.font=weight+" 100px "+family;
  ctx.textAlign="center";ctx.textBaseline="alphabetic";
- const cap=ctx.measureText?.("H").actualBoundingBoxAscent||70;
+ const probe=ctx.measureText?.("H");
+ const cap=(probe?.actualBoundingBoxAscent||70)+(probe?.actualBoundingBoxDescent||0);
  const size=6.88*dy*100/cap;
  ctx.font=weight+" "+size+"px "+family;
  return (c,x,y)=>{
@@ -53,11 +54,11 @@ function cellFont(ctx,font,pitch,dy){
   const width=(ink?.actualBoundingBoxLeft||0)+(ink?.actualBoundingBoxRight||0);
   const maxWidth=4.95*pitch;
   const height=Math.max(1,ascent+descent);
-  const fit=Math.min(1,7.88*dy/height);
+  const fit=Math.min(1,6.88*dy/height);
   const baseline=y+7*dy;
   if(ctx.save&&ctx.restore&&ctx.translate){
    ctx.save();
-   ctx.translate(x+2.5*pitch,Math.min(baseline,y+7.88*dy-descent*fit));
+   ctx.translate(x+2.5*pitch,Math.min(baseline,y+7*dy-descent*fit));
    ctx.scale(Math.min(1,maxWidth/(width||1)),fit);
    ctx.fillText(c,0,0);
    ctx.restore();
@@ -81,7 +82,7 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",n
  const scale=Math.min(w/(31*count),h/(46*rows.length));
  const advance=31*scale,pitch=advance/7,dy=46*scale/8;
  const plain=Object.hasOwn(wirelessFonts,font)&&!["matrix","round","block"].includes(font);
- const letter=plain?cellFont(ctx,font,pitch,dy*7/8):null;
+ const letter=plain?cellFont(ctx,font,pitch,dy):null;
  const lean=dy*Math.tan(7*Math.PI/180);
  const opacity=show_empty?Math.max(0,Math.min(100,inactive_brightness))/300:0;
  const size=font==="block" ? .93 : .88;
