@@ -115,13 +115,13 @@ frame.onload=async()=>{
   check(choice.value==="codec","Stale reply overrode wireless mode");
   d.querySelector('[data-page="dashboard"]').click();
   d.querySelector('[data-page="wireless"]').click();
-  check(d.querySelector("#wireless-font").value==="round"&&!d.querySelector("#wireless-wrap").checked,"Wireless preferences");
+  check(d.querySelector("#wireless-font").value==="round"&&!d.querySelector("#wireless-wrap").checked&&d.querySelector("#wireless-show-empty").checked,"Wireless preferences");
   check(w.localStorage.getItem("ocd-dashboard-font")==="sans","Wireless settings changed dashboard font");
   for(const width of sizes){
    frame.style.width=width+"px";
    check(box("#wireless-font").right<=width&&box("#wireless-wrap").width>=16,"Wireless layout "+width);
   }
-  check(edits.length===4&&commands.length===1,"Unexpected writes");
+  check(edits.length===5&&commands.length===1,"Unexpected writes");
   result.textContent="PASS: remote layout and actions";
  }catch(error){result.textContent="FAIL: "+error.message}
 };
