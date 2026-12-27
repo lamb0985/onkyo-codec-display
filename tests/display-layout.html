@@ -128,7 +128,16 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
     const x=((i-3)/4)%probe.width,y=Math.floor((i-3)/4/probe.width);
     top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);
    }
-   check(bottom-top+1>=.68*probe.height&&bottom-top+1<=.94*probe.height&&left>=.46*probe.width&&right<=.54*probe.width,"14-cell letter size: "+id);
+   // A single glyph occupies cell seven, not the gap between seven and eight.
+   const center=probe.width*201.5/439;
+   check(bottom-top+1>=.68*probe.height&&bottom-top+1<=.94*probe.height&&left>=center-.04*probe.width&&right<=center+.04*probe.width,"14-cell letter size: "+id);
+   for(const line of ["Volume   -32.0","\x12\x13 DSur"]){
+    const options={font:id,receiverStyle:true,fixed:true,unit:line.startsWith("Volume")?"dB":""};
+    w.drawVfd(probe,line,"",false,options);
+    const before=probe.toDataURL();
+    w.drawVfd(probe,line,"",false,{...options,show_empty:true,inactive_brightness:0});
+    check(before===probe.toDataURL(),"Placeholder alignment: "+id);
+   }
   }
   probe.remove();
   const dash=d.createElement("div");
