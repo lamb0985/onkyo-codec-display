@@ -2,7 +2,15 @@
 
 [Back to README](../README.md)
 
-All 58 default aliases are printable ASCII and fit within nine bytes. Existing saved mappings are preserved when updating from current releases; choose Audio Mappings → Restore Defaults to load the table below (this replaces both mapping categories).
+The 40 listening-mode and 18 codec defaults below fit the TX-RZ50's nine-byte input-name space. Updates preserve saved mappings. Pure Audio is not a rename mapping.
+
+In **Audio Mappings**, each reset applies only to the selected tab:
+
+- **Reset to Default** uses the OCD template names below.
+- **Reset to Factory Name** uses known Onkyo labels.
+- **Reset to Listening Mode** or **Reset to Codec** copies the full name from the first column.
+
+Rows without a matching template or factory name keep their saved labels. **Save All Changes** saves pending edits in both tabs. Wireless views can show full labels; automatic receiver aliases are limited to nine printable ASCII bytes.
 
 ## Listening Modes
 
