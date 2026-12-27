@@ -16,10 +16,11 @@ OCD mirrors your Onkyo receiver’s front panel in a browser. Use a phone, table
 ## Using OCD
 
 - **Dashboard:** See the receiver readout, audio format, listening mode and output channels. Control the main zone, including power, input, volume and listening mode. **Pause** stops receiver monitoring and controls. **Resume** reconnects. Neither changes the naming setting.
-- **Wireless Display:** Open `/display` and choose **Mirror receiver display**, **Full listening mode**, **Full audio codec** or **INFO – Input format**. Mirror follows the receiver’s volume line regardless of the hide-volume setting. Optional **Dimmer integration** follows the receiver’s DIMMER button.
+- **Audio polling:** When the receiver sends no audio updates, OCD checks the format even with automatic naming off. Set **Settings → Core Options → Audio polling interval** to 2–60 seconds (default 2).
+- **Wireless Display:** Open `/display` and choose **Mirror receiver display**, **Full listening mode**, **Full audio codec** or **INFO – Input format**. Mirror follows the receiver’s volume line regardless of the hide-volume setting. Optional **Dimmer integration** follows the receiver’s DIMMER button with separate settings for Bright, Dim and Dark.
 - **Both displays:** **Show empty characters** adds dim dots without resizing or moving lit text. **Inactive icon brightness** controls those dots and inactive indicators. At zero, both are hidden.
 - **Input Management and Audio Mappings:** Test or restore input names and customize [codec and listening-mode labels](docs/AUDIO_MAPPINGS.md). Each reset affects only the active tab. Automatic receiver aliases use up to nine printable ASCII bytes.
-- **Live Logs:** Filter, copy or download logs and capture incoming FLD frames without sending commands.
+- **Live Logs:** Filter, copy or download logs. **Capture FLD** records display, audio, listening mode, volume and dimmer messages without sending extra commands.
 
 OCD relies on receiver reports. Some indicators are unavailable, and silence alone does not reliably signal that playback stopped. See [receiver behavior and limitations](docs/REFERENCE.md#behavior-and-limitations).
 
