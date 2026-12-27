@@ -124,7 +124,7 @@ const check=(ok,message)=>{if(!ok)throw Error(message)};
   check(!lamp("SBR"),"Zero should hide unlit icons");
   // Use the actual local font files, not a generic fallback, for the size check.
   const fonts=w.eval("Object.keys(wirelessFonts)");
-  check(fonts.length===25,"Font catalog size");
+  check(fonts.length===5,"Font catalog size");
   const probe=d.createElement("canvas");
   probe.style.cssText="position:fixed;left:0;top:0;visibility:hidden;width:439px;height:46px";
   d.body.append(probe);

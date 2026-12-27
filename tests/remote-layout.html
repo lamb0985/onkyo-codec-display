@@ -65,9 +65,9 @@ frame.onload=async()=>{
   for(const width of sizes){
    frame.style.width=width+"px";w.dispatchEvent(new w.Event("resize"));
    const display=box("#front-panel"),input=box("#receiver-input"),mode=box("#receiver-mode"),brightnessBox=box("#dashboard-brightness"),keys=box(".remote-keys");
-   check(display.bottom<=keys.top && input.bottom<mode.top && mode.bottom<brightnessBox.top,"Stack at "+width);
+   check(display.bottom<=keys.top && input.bottom<mode.top && brightnessBox.bottom<=display.top,"Stack at "+width);
    check(input.right<=keys.left && keys.right<=display.right,"Remote placement at "+width);
-   check(brightnessBox.width>0&&brightnessBox.right<=keys.left&&box("#dashboard-show-empty").right<=keys.left,"Display controls at "+width);
+   check(brightnessBox.width>0&&brightnessBox.right<=display.right&&box("#dashboard-show-empty").bottom<=display.top,"Display controls at "+width);
    check(d.querySelector(".remote").scrollWidth<=d.querySelector(".remote").clientWidth,"Remote overflow at "+width);
    const cells=[...d.querySelectorAll(".remote-keys>*")];
    check(cells.length===21,"Incorrect key count");
@@ -83,12 +83,13 @@ frame.onload=async()=>{
   check(!d.querySelector("#receiver-volume")&&d.querySelector("#front-panel pre").textContent.includes("31.5"),"Only receiver volume");
   const dashSlider=d.querySelector("#dashboard-brightness"),dashToggle=d.querySelector("#dashboard-show-empty");
   check(dashToggle.checked,"Dashboard empty cells");
-  dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("input"));
-  check(d.querySelector("#dashboard-brightness-value").textContent==="60%","Dashboard slider");
+  dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("change"));
+  const steps=select=>select.tagName==="SELECT"&&select.options.length===21&&[...select.options].every((option,i)=>option.value===String(5*i));
+  check(steps(dashSlider)&&dashSlider.value==="60","Dashboard brightness steps");
   check(Math.abs(Number(w.getComputedStyle(d.querySelector("#front-panel [data-indicator=SBR]")).opacity)-.6)<.001,"Dashboard dim icons");
-  dashSlider.value="0";dashSlider.dispatchEvent(new w.Event("input"));
+  dashSlider.value="0";dashSlider.dispatchEvent(new w.Event("change"));
   check(!d.querySelector("#dashboard-show-empty-hint").hidden,"Zero brightness hint");
-  dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("input"));
+  dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("change"));
   check(d.querySelector("#dashboard-show-empty-hint").hidden,"Positive brightness");
   dashToggle.click();
   check(!dashToggle.checked&&edits.length===0,"Dashboard controls stay local");
@@ -97,7 +98,7 @@ frame.onload=async()=>{
   const choice=d.querySelector("#wireless-mode");
   choice.value="listening";choice.dispatchEvent(new w.Event("change"));
   const font=d.querySelector("#wireless-font"),wrap=d.querySelector("#wireless-wrap");
-  check(font.options.length===25&&font.value==="matrix"&&wrap.checked,"Wireless defaults");
+  check(font.options.length===5&&font.innerHTML===fontControl.innerHTML&&font.value==="matrix"&&wrap.checked,"Wireless defaults");
   for(const key of ["text","indicator"]){
    const color=d.querySelector("#wireless-"+key+"-color");
    check(color.type==="color"&&color.value==="#a4edb3","Default "+key+" color");
@@ -106,15 +107,15 @@ frame.onload=async()=>{
   check(!d.querySelector("#wireless-enabled")&&!d.querySelector("#pause").disabled&&
         !d.querySelector("#wireless-launch").hidden&&brightness.value==="0","Independent wireless controls");
   font.value="round";font.dispatchEvent(new w.Event("change"));wrap.click();
-  brightness.value="48";brightness.dispatchEvent(new w.Event("input"));
-  check(d.querySelector("#wireless-brightness-value").textContent==="48%","Brightness preview");
+  check(steps(brightness)&&["dim00","dim01","dim02"].every(key=>steps(d.querySelector("#wireless-"+key))),"Wireless brightness steps");
+  brightness.value="45";
   brightness.dispatchEvent(new w.Event("change"));
   d.querySelector("#wireless-show-empty").click();
   await new Promise(resolve=>setTimeout(resolve,0));
-  check(JSON.stringify(edits)===JSON.stringify([{mode:"listening"},{font:"round"},{wrap:false},{inactive_brightness:48},{show_empty:true}]),"Wireless writes");
+  check(JSON.stringify(edits)===JSON.stringify([{mode:"listening"},{font:"round"},{wrap:false},{inactive_brightness:45},{show_empty:true}]),"Wireless writes");
   check(d.querySelector("#wireless-launch").getAttribute("href")==="/display","Stale settings in link");
   w.applyState({...sample,wireless:{...sample.wireless,mode:"codec",revision:6}});
-  check(choice.value==="codec"&&brightness.value==="48","Remote settings not synced");
+  check(choice.value==="codec"&&brightness.value==="45","Remote settings not synced");
   w.applyState({...sample,wireless:{...sample.wireless,mode:"mirror",revision:2}});
   check(choice.value==="codec","Stale reply overrode wireless mode");
   d.querySelector('[data-page="dashboard"]').click();
@@ -126,6 +127,14 @@ frame.onload=async()=>{
    check(box("#wireless-font").right<=width&&box("#wireless-wrap").width>=16,"Wireless layout "+width);
   }
   check(edits.length===5&&commands.length===1,"Unexpected writes");
+  d.querySelector('[data-page="inputs"]').click();
+  const dynamic=d.querySelector("#settings-form");
+  check(dynamic.elements.dynamic_naming&&dynamic.elements.menu_protection&&!dynamic.elements.host&&!dynamic.elements.auto_standby_fallback,"Dynamic Input scope");
+  check(dynamic.querySelector("button[type=submit]").textContent==="Save Settings","Dynamic save");
+  d.querySelector('[data-page="settings"]').click();
+  const core=d.querySelector("#settings-form");
+  check(core.elements.host&&core.elements.audio_poll_seconds&&core.elements.auto_standby_fallback&&!core.elements.dynamic_naming,"Core Options scope");
+  check(core.querySelector("button[type=submit]").textContent==="Save Settings","Core save");
   result.textContent="PASS: remote layout and actions";
  }catch(error){result.textContent="FAIL: "+error.message}
 };

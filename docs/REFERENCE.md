@@ -8,8 +8,8 @@
 - Wireless Display: choose a shared display mode and open `/display`. The display runs independently of automatic input naming.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
 - Audio Mappings: edit, test, save or delete labels. **Save All Changes** saves edits across both tabs. Each reset affects only the active tab. See [default mappings and reset options](AUDIO_MAPPINGS.md).
-- Settings: **Core Options** covers the receiver address, port, audio polling interval, WebUI authentication, local subnets and backup/restore. **Dynamic Input** covers automatic naming, mode, timing, menu protection and AUTO STBY fallback.
-- Live Logs: filter, copy or download recent logs. **Capture FLD** records incoming display (`FLD`), audio (`IFA`), listening mode (`LMD`), volume (`MVL`) and dimmer (`DIM`) messages for up to three minutes. Capture sends no commands of its own. Normal monitoring continues, so the log can include polling replies.
+- Settings: **Core Options** covers the receiver address, port, audio polling interval, WebUI authentication, local subnets, backup/restore and the AUTO STBY fallback at the bottom. **Input Management → Dynamic Input** covers automatic naming, mode, timing and menu protection. Each page has its own **Save Settings** button at the top.
+- Live Logs: filter, copy or download recent logs. Repeated monitoring and audio-confirmation cycles appear once until another status intervenes. **Capture FLD** records incoming display (`FLD`), audio (`IFA`), listening mode (`LMD`), volume (`MVL`) and dimmer (`DIM`) messages for up to three minutes. Capture sends no commands of its own. Normal monitoring continues, so the log can include polling replies.
 
 ### Dashboard and wireless display
 
@@ -17,9 +17,9 @@ The dashboard uses the receiver's reported display line and indicators. The main
 
 **Pause** stops receiver monitoring and controls. **Resume** reconnects without changing the naming switch. To monitor without automatic writes, turn off **Enable Dynamic Input Naming**. The dashboard offers five fonts and saves appearance in the current browser. The separate volume meter has been removed; receiver volume text and volume keys remain.
 
-**Dimmer integration** is off by default. Enable it under Wireless Display to follow the receiver’s DIMMER button on all wireless screens. Set the dimming amount from 0% (unchanged) to 100% (black) for **Bright** (DIM00, default 0%), **Dim** (DIM01, 50%) and **Dark** (DIM02, 100%). The whole wireless display dims, including the startup splash. It stays connected even when black. The dashboard, phone brightness and receiver settings are unaffected. OCD requests the current level once when needed, then listens for receiver updates. If the receiver does not report a level, the display stays undimmed.
+**Dimmer integration** is off by default. Enable it under Wireless Display to follow the receiver’s DIMMER button on all wireless screens. Set the dimming amount in 5% steps from 0% (unchanged) to 100% (black) for **Bright** (DIM00, default 0%), **Dim** (DIM01, 50%) and **Dark** (DIM02, 100%). The whole wireless display dims, including both power splashes. It stays connected even when black. The dashboard, phone brightness and receiver settings are unaffected. OCD requests the current level once when needed, then listens for receiver updates. If the receiver does not report a level, the display stays undimmed.
 
-**Show empty characters** fills unused positions with dim 5×7 dots. On both displays, **Inactive icon brightness** controls those dots and inactive indicators. Zero hides both. The toggle never changes the lit text, the two-cell Dolby glyph or dB. The dashboard defaults to empty characters on and brightness 100; wireless defaults to off and zero. Dot matrix is the default font. Both use the same 14-cell layout for native text, including the receiver's spacing.
+**Show Empty Characters** fills unused positions with dim 5×7 dots. On both displays, **Inactive Icon Brightness** controls those dots and inactive indicators. Choose 0–100% in 5% steps. Zero hides both. Saved percentages between steps remain in effect until changed. The toggle never changes the lit text, the two-cell Dolby glyph or dB. The dashboard defaults to empty characters on and brightness 100; wireless defaults to off and zero. Dot matrix is the default font. Both use the same 14-cell layout for native text, including the receiver's spacing.
 
 Speaker indicators follow the reported output layout, not the input channel count. Two and four height channels share HL/HR. Ambiguous positions stay unlit. Red codec indicators require a reported input format. Wi-Fi and AUTO STBY depend on receiver reports; an optional AUTO STBY fallback is in Settings. The small Dolby indicators are solid, unlike the two-cell glyph in the readout.
 
@@ -27,22 +27,22 @@ Pure Audio blanks both panels after three seconds of inactivity. Interaction tem
 
 ### Input management
 
-Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore turns off automatic naming. Re-enable it in Settings → Dynamic Input. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
+Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore turns off automatic naming. Re-enable it in Input Management → Dynamic Input. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
 
 ### Wireless display behavior
 
 | Display mode | Readout |
 |---|---|
-| Mirror receiver display | Native front-panel line, including volume and temporary messages |
-| Full listening mode | Saved listening-mode mapping |
-| Full audio codec | Saved audio-codec mapping |
-| INFO – Input format | Incoming audio format and source channel count, like the receiver's INFO screen |
+| Mirror Dashboard | Native front-panel line, including volume and temporary messages |
+| Listening Mode | Saved listening-mode mapping |
+| Audio Codec | Saved audio-codec mapping |
+| INFO - Input Format | Incoming audio format and source channel count, like the receiver's INFO screen |
 
 When audio data is unavailable, these views can fall back to the input name and volume. **Hide volume unless volume is changed** shows input and volume for three seconds after an adjustment in the non-mirror views. Mirror always follows the receiver, including temporary messages and volume.
 
-Wireless settings are shared across screens and saved separately in `/config/wireless.json`. Choose from 25 local fonts ([licenses](../web/fonts/LICENSES.txt)), adjust text and indicator colors, or use **Reset colors**. Red status indicators keep their color. Long labels can wrap or scale to one line. Tap the display to toggle fullscreen where supported. When OCD detects a new version, it reloads `/display`. If the browser exits fullscreen, tap again. Reconnecting to the same version does not trigger this reload.
+Wireless settings are shared across screens and saved separately in `/config/wireless.json`. Both displays offer Dot matrix, Onkyo matrix, Block pixel, Studio mono and Clean sans. Retired fonts fall back to Dot matrix. Adjust text and indicator colors, or use **Reset colors**. Red status indicators keep their color. Long labels can wrap or scale to one line. Tap the display to toggle fullscreen where supported. When OCD detects a new version, it reloads `/display`. If the browser exits fullscreen, tap again. Reconnecting to the same version does not trigger this reload.
 
-The page uses the read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. The screen stays black on standby or loss of receiver status. Only a detected transition from standby to on plays the two-second splash. Opening an already active display does not simulate a new power-on.
+The page uses the read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. The two-second splash plays when the receiver turns on or enters standby, then the display shows the panel or goes black, respectively. Page loads and reconnections alone do not start the animation. Loss of receiver status blanks the screen.
 
 ### Troubleshooting: Wireless Display won’t go fullscreen on iPhone
 
@@ -76,7 +76,7 @@ The file contains plaintext credentials and is restricted to permission 0600. Ke
 
 ## Environment variables
 
-The deployment templates use the same nine environment variables below. Settings persisted in /config take precedence on restarts, except runtime variables such as WEBUI_PORT, TZ, PUID, PGID and UMASK. Choose Listening mode or Audio codec in WebUI Settings → Dynamic Input → Dynamic Input Naming Mode; the Docker DISPLAY_MODE option has been removed.
+The deployment templates use the same nine environment variables below. Settings persisted in /config take precedence on restarts, except runtime variables such as WEBUI_PORT, TZ, PUID, PGID and UMASK. Choose Listening mode or Audio codec in Input Management → Dynamic Input → Dynamic Input Naming Mode; the Docker DISPLAY_MODE option has been removed.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -111,7 +111,7 @@ Settings → Core Options provides backup and restore. Back up the entire `/conf
 ## Behavior and limitations
 
 
-OCD processes receiver pushes immediately on one persistent eISCP connection. When the receiver is on and idle, OCD also requests audio information (`IFAQSTN`) after **Audio polling interval** seconds without an audio report. Choose 2–60 seconds in **Settings → Core Options** (default 2) and select **Save settings**. This works with automatic naming off. Unchanged replies do not trigger naming. Temporary `N/A` poll replies preserve the last usable format. Standby, protected menus and Pure Audio suspend these checks. Startup, controls and settling can still request status separately. Pause closes the receiver connection and cancels queued commands. Resume reconnects and obtains fresh status before evaluating automatic naming. Neither changes the naming switch. Receiver controls and manual tests require monitoring, but work with naming off. On upgrade or import, an older paused configuration becomes monitoring on, naming off. Choose Listening mode or Audio codec under **Dynamic Input Naming Mode**. Both timed display options are off by default and mutually exclusive:
+OCD processes receiver pushes immediately on one persistent eISCP connection. When the receiver is on and idle, OCD also requests audio information (`IFAQSTN`) after **Audio polling interval** seconds without an audio report. Choose 2–60 seconds in **Settings → Core Options** (default 2) and select **Save Settings**. This works with automatic naming off. Unchanged replies do not trigger naming. Temporary `N/A` poll replies preserve the last usable format. Standby, protected menus and Pure Audio suspend these checks. Startup, controls and settling can still request status separately. Pause closes the receiver connection and cancels queued commands. Resume reconnects and obtains fresh status before evaluating automatic naming. Neither changes the naming switch. Receiver controls and manual tests require monitoring, but work with naming off. On upgrade or import, an older paused configuration becomes monitoring on, naming off. Choose Listening mode or Audio codec under **Dynamic Input Naming Mode**. Both timed display options are off by default and mutually exclusive:
 
 - **Show Input Name briefly:** show the saved original input name (not the factory name) for the configured duration before switching to the latest selected audio alias. Skip the original-name write if it is already displayed.
 - **Show Listening Mode Name briefly / Show Audio Codec Name briefly:** show the selected audio alias when it changes or when a supported input becomes active, then restore its saved original input name after the configured duration. Repeated receiver updates with the same alias do not re-trigger the display. A new alias during the hold starts a new timer. Menu protection, standby or Pause can defer restoration until a safe receiver reading; an inactive temporary name is restored when a supported active input permits safe writes.

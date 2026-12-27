@@ -1,14 +1,25 @@
 "use strict";
 // Power transitions, not web page loads or reconnections, start the splash.
 function displayController(show,delay=setTimeout,cancel=clearTimeout){
- let previous=null,seenWakeup=null,timer=null,latest=null;
+ let previous=null,seenWakeup=null,timer=null,latest=null,shutdown=false;
  return status=>{
   latest=status;
   const power=status.power;
+  const powerDown=power==="standby"&&previous==="on";
   const boot=power==="on"&&(previous==="standby"||
     (seenWakeup!==null&&status.wakeup>seenWakeup));
   if(power!=="unknown")previous=power;
   if(power!=="unknown"&&Number.isInteger(status.wakeup))seenWakeup=status.wakeup;
+  if(powerDown){
+   if(timer!==null)cancel(timer);
+   shutdown=true;
+   show("splash",status);
+   timer=delay(()=>{timer=null;shutdown=false;show("black",latest)},2000);
+   return;
+  }
+  if(power==="standby"&&shutdown)return;
+  shutdown=false;
+  if(power==="unknown")previous=null;
   if(power!=="on"||status.blackout){
    if(timer!==null)cancel(timer);
    timer=null;show("black",status);return;
@@ -95,20 +106,6 @@ function displayVersionGuard(loaded,reload,storage){
   reloading=true;reload();return false;
  };
 }
-// Cache only fonts that have been selected. A late load must not repaint
-// a different selection or wake a blacked-out panel.
-const loadedFonts=new Map();
-function loadDisplayFont(id,refresh){
- if(!Object.hasOwn(wirelessFonts,id)||Object.hasOwn(dashboardFonts,id)||loadedFonts.has(id))return;
- if(typeof FontFace==="undefined")return;
- const face=new FontFace("ocd-"+id,'url("/fonts/'+id+'.woff2")');
- loadedFonts.set(id,face);
- face.load().then(ready=>{
-  document.fonts.add(ready);
-  refresh();
- }).catch(()=>{loadedFonts.delete(id)});
-}
-
 function wirelessOpacity({wireless,dimmer}){
  if(!wireless?.dimmer_integration||!["00","01","02"].includes(dimmer))return 1;
  return (100-wireless["dim"+dimmer])/100;
@@ -148,7 +145,6 @@ function startDisplay(){
    panel.style.setProperty("--text-glow",(next.text_color||wirelessDefaults.text_color)+"50");
   }
   appearance=next;
-  loadDisplayFont(next.font,()=>{if(appearance.font===next.font&&!panel.hidden)draw()});
   let [nextLabel,nextLevel]=wirelessReadout(status,appearance,overlay);
   if(nextLabel==="—"&&status.native_display!=="—"&&!nextLevel)nextLabel="";
   const line=nextLabel+(nextLevel?" "+nextLevel:"");

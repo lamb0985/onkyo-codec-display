@@ -121,7 +121,7 @@ function panelMarkup(s,{dashboard=false,brightness=dashboard?100:s.wireless?.ina
 }
 // The server owns wireless settings; opening a display never writes preferences.
 const dashboardFonts={matrix:"Dot matrix",round:"Onkyo matrix",block:"Block pixel",mono:"Studio mono",sans:"Clean sans"};
-const wirelessFonts={...dashboardFonts,...{"roboto":"Roboto","open-sans":"Open Sans","lato":"Lato","montserrat":"Montserrat","poppins":"Poppins","inter":"Inter","oswald":"Oswald","bebas-neue":"Bebas Neue","orbitron":"Orbitron","rajdhani":"Rajdhani","audiowide":"Audiowide","exo-2":"Exo 2","share-tech-mono":"Share Tech Mono","space-mono":"Space Mono","ubuntu-mono":"Ubuntu Mono","ibm-plex-mono":"IBM Plex Mono","roboto-mono":"Roboto Mono","vt323":"VT323","press-start-2p":"Press Start 2P","fira-code":"Fira Code"}};
+const wirelessFonts=dashboardFonts;
 const wirelessDefaults={dimmer_integration:false,dim00:0,dim01:50,dim02:100,show_empty:false,inactive_brightness:0,mode:"mirror",font:"matrix",wrap:true,hide_volume:false,text_color:"#a4edb3",indicator_color:"#a4edb3",revision:0};
 function wirelessText(status,mode){
  if(mode==="mirror")return panelText(status);

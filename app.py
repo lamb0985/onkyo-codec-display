@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.43"
+VERSION = "0.2.44"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -526,8 +526,7 @@ def panel_indicators(status,standby_fallback=False):
     if status.get("muted") is True:flags.append("MUTING")
     return flags
 
-WIRELESS_FONT_FILES=["roboto","open-sans","lato","montserrat","poppins","inter","oswald","bebas-neue","orbitron","rajdhani","audiowide","exo-2","share-tech-mono","space-mono","ubuntu-mono","ibm-plex-mono","roboto-mono","vt323","press-start-2p","fira-code"]
-WIRELESS_FONTS=("matrix","round","block","mono","sans",*WIRELESS_FONT_FILES)
+WIRELESS_FONTS=("matrix","round","block","mono","sans")
 DIMMER_DEFAULTS={"dim00":0,"dim01":50,"dim02":100}
 WIRELESS_DEFAULTS={"dimmer_integration":False,**DIMMER_DEFAULTS,"show_empty":False,"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
 
@@ -881,6 +880,8 @@ class Manager:
     def __init__(self,store):
         self.store=store; self.logbuf=deque(maxlen=300); self.status={"connected":False,"model":"Onkyo","power":"unknown","active":None,"display":"","audio_format":"","listening_mode":"","output_channels":"","volume":"","message":"Waiting for receiver","operation":"waiting"}; self.actions=queue.Queue(maxsize=25)
         self.transport_discovered=False; self.last_status=None; self.identity=None; self.loglock=threading.Lock(); self.glyph_checked=set()
+        self.routine_notes=set()
+        self.shutdown_dimmer=None
         self.pending_test=None; self.preview=None; self.control_generation=0
         self.stable_key=None; self.stable_reads=0
         self.transport=None
@@ -1294,6 +1295,10 @@ class Manager:
             if value not in ("00","01"): return
             was_off=self.power_off
             self.power_off=value=="00"
+            if self.power_off and not was_off:
+                self.shutdown_dimmer=self.status.get("dimmer")
+            elif not self.power_off:
+                self.shutdown_dimmer=None
             if was_off and not self.power_off:
                 self.display_wakeup+=1
             self.status["power"]="standby" if self.power_off else "on"
@@ -1425,8 +1430,16 @@ class Manager:
         self.state_changed()
     def note(self,text,operation="waiting"):
         self.status.update(message=text,operation=operation)
-        if text!=self.last_status: self.log(text); self.last_status=text
+        # Repeated receiver updates cycle between these notes even when nothing changes.
+        # Keep live status current without filling the log with the same cycle.
+        routine=text in ("Monitoring receiver updates; dynamic input naming is off",
+                         "Monitoring receiver-pushed updates","Waiting for receiver audio confirmation")
+        if not routine: self.routine_notes.clear()
+        if text!=self.last_status and text not in self.routine_notes:
+            if routine: self.routine_notes.add(text)
+            self.log(text)
         else: self.state_changed()
+        self.last_status=text
     def discover(self,r,host):
         try:
             raw=r.send("NRIQSTN")[3:]; root=ET.fromstring(raw[raw.index("<"):].replace("\x12\x13","DD"))
@@ -2072,6 +2085,8 @@ class Manager:
                      not pure_audio(status.get("listening_mode","")))):
                 return {**last,"wireless":wireless,"reconnecting":True}
             self.reconnect_display=None
+        if power=="standby" and wireless["dimmer_integration"] and self.shutdown_dimmer is not None:
+            result.update(wireless=wireless,dimmer=self.shutdown_dimmer)
         if power!="on": return result
         result["version"]=VERSION
         result["wireless"]=wireless
@@ -2256,7 +2271,7 @@ def handler(manager):
 
         def do_GET(self):
             path=urlsplit(self.path).path
-            public={"/style.css":("style.css","text/css"),"/login.js":("login.js","application/javascript")}
+            public={"/icon.png":("icon.png","image/png"),"/style.css":("style.css","text/css"),"/login.js":("login.js","application/javascript")}
             if path=="/login":
                 if self.signed_in(): return self.redirect("/display" if urlsplit(self.path).query=="display" else "/")
                 return self.respond(200,(WEB/"login.html").read_bytes(),"text/html; charset=utf-8")
@@ -2280,9 +2295,6 @@ def handler(manager):
                           "/display.js":("display.js","application/javascript"),
                           "/vfd.js":("vfd.js","application/javascript"),
                           "/display.css":("display.css","text/css")})
-            # Serve only the bundled fonts, through the same authentication as /display.
-            if path.startswith("/fonts/") and path[7:] in (f"{font}.woff2" for font in WIRELESS_FONT_FILES):
-                return self.respond(200,(WEB/path[1:]).read_bytes(),"font/woff2")
             if path in files:
                 file,mime=files[path]
                 body=(WEB/file).read_bytes()

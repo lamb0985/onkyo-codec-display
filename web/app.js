@@ -95,38 +95,49 @@ function dashboardAppearance(){
  return {...dashboardDefaults};
 }
 let dashboardDisplay=dashboardAppearance();
+function percentSelect(id){
+ const options=Array.from({length:21},(_,i)=>'<option value="'+i*5+'">'+i*5+'%</option>').join("");
+ return '<select id="'+id+'">'+options+'</select>';
+}
+function syncPercent(select,value){
+ const old=select.querySelector("[data-legacy]");
+ if(select.value===String(value)&&(!old||value%5))return;
+ // Preserve legacy percentages until the user chooses a new value.
+ old?.remove();
+ if(value%5){
+  const option=new Option(value+"% (saved)",value);
+  option.dataset.legacy="";
+  option.disabled=true;
+  select.add(option);
+ }
+ select.value=value;
+}
 function inactiveControls(scope){
  const id=scope+"-brightness",empty=scope+"-show-empty";
- return '<div class="field"><label for="'+id+'">'+fieldHelp("Inactive icon brightness","Adjust inactive icons and empty dots. Zero hides both.")+'</label>'+
-  '<div class="row"><input type="range" class="inactive-brightness" id="'+id+'" min="0" max="100" step="1">'+
-  '<output class="inactive-brightness-value" for="'+id+'" id="'+id+'-value"></output></div></div>'+
-  '<div class="wireless-wrap"><label for="'+empty+'"><input type="checkbox" id="'+empty+'"> <span>Show empty characters<span id="'+empty+'-hint" hidden> · Raise brightness to see them</span></span></label>'+
-  help("Show empty characters","Show the dim dot pattern in unused display positions.")+'</div>';
+ return '<div class="field"><label for="'+id+'">'+fieldHelp("Inactive Icon Brightness","Adjust inactive icons and empty dots. Zero hides both.")+'</label>'+percentSelect(id)+'</div>'+
+  '<div class="wireless-wrap"><label for="'+empty+'"><input type="checkbox" id="'+empty+'"> <span>Show Empty Characters<span id="'+empty+'-hint" hidden> · Raise brightness to see them</span></span></label>'+
+  help("Show Empty Characters","Show the dim dot pattern in unused display positions.")+'</div>';
 }
 function showBrightnessHint(scope){
  $("#"+scope+"-show-empty-hint").hidden=!$("#"+scope+"-show-empty").checked||$("#"+scope+"-brightness").value!=="0";
 }
 function syncInactive(scope,appearance){
- const slider=$("#"+scope+"-brightness");
- if(!slider.matches(":active"))slider.value=appearance.inactive_brightness;
- $("#"+scope+"-brightness-value").textContent=slider.value+"%";
+ syncPercent($("#"+scope+"-brightness"),appearance.inactive_brightness);
  $("#"+scope+"-show-empty").checked=appearance.show_empty;
  showBrightnessHint(scope);
 }
 function bindInactive(scope){
- const local=scope==="dashboard",slider=$("#"+scope+"-brightness");
+ const local=scope==="dashboard",select=$("#"+scope+"-brightness");
  function change(edit){
   if(!local)return saveWireless(edit);
   Object.assign(dashboardDisplay,edit);
   try{localStorage.setItem("ocd-dashboard-appearance",JSON.stringify(dashboardDisplay))}catch{}
   updateDashboardPanel(state.status);
  }
- slider.oninput=()=>{
-  $("#"+scope+"-brightness-value").textContent=slider.value+"%";
+ select.onchange=()=>{
   showBrightnessHint(scope);
-  if(local)change({inactive_brightness:slider.valueAsNumber});
+  change({inactive_brightness:Number(select.value)});
  };
- slider.onchange=()=>{if(!local)change({inactive_brightness:slider.valueAsNumber})};
  $("#"+scope+"-show-empty").onchange=ev=>{
   showBrightnessHint(scope);
   change({show_empty:ev.target.checked});
@@ -140,7 +151,6 @@ function receiverControls(s,c){
  return '<div class="receiver-controls" id="receiver-control-panel">'+
  '<div class="receiver-selectors"><div class="field"><div class="help-label"><label for="receiver-input">Input</label>'+help("Input","Switches the receiver to the selected main-zone input. Works with automatic naming off. Resume monitoring before using receiver controls.")+'</div><select id="receiver-input"'+disabled+(known==="standby"?" disabled":"")+'><option value=""'+(!inputs.some(([id])=>id===s.active)?" selected":"")+'>Select input</option>'+inputs.map(([id,name])=>'<option value="'+e(id)+'"'+(id===s.active?" selected":"")+'>'+e(name)+'</option>').join("")+'</select></div>'+
  '<div class="field"><div class="help-label"><label for="receiver-mode">Listening Mode</label>'+help("Listening Mode","Options are filtered by input codec and channel count for the TX-RZ50. Speaker layout and receiver settings may further restrict them. The receiver confirms the actual mode.")+'</div><select id="receiver-mode" data-source="'+e(JSON.stringify(s.mode_source||null))+'"'+disabled+(known!=="on"||!s.mode_source||!s.listening_modes?.length?" disabled":"")+'>'+listeningModeOptions(s)+'</select></div>'+
- inactiveControls("dashboard")+
  '<p id="control-result" class="muted" role="status">'+e(modeResult(s))+'</p></div>'+
  remoteMarkup(s,disabled,known)+'</div>';
 }
@@ -176,16 +186,15 @@ function dashboardFont(){
  }catch{}
  return "matrix";
 }
-function fontOptions(dashboard=false){
- return Object.entries(dashboard?dashboardFonts:wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+(dashboard&&id==="round"?"Round dots":name)+'</option>').join("");
+function fontOptions(){
+ return Object.entries(dashboardFonts).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join("");
 }
 function dimmerControls(){
  return '<div class="wireless-wrap"><label for="wireless-dimmer"><input id="wireless-dimmer" type="checkbox"> Dimmer integration</label>'+
   help("Dimmer integration","Follow the receiver’s DIMMER button on all wireless displays. 0% leaves the display unchanged. 100% makes it black until the level changes.")+'</div>'+
   '<div id="wireless-dimmer-levels" hidden>'+dimmerLevels.map(([key,label])=>
    '<div class="row"><label for="wireless-'+key+'">'+label+'</label>'+
-   '<input class="inactive-brightness" id="wireless-'+key+'" type="range" min="0" max="100" step="1">'+
-   '<output class="inactive-brightness-value" id="wireless-'+key+'-value" for="wireless-'+key+'"></output></div>').join("")+'</div>';
+   percentSelect("wireless-"+key)+'</div>').join("")+'</div>';
 }
 function updateWireless(){
  if(wirelessPending||!$("#wireless-mode"))return;
@@ -197,9 +206,7 @@ function updateWireless(){
  $("#wireless-dimmer").checked=appearance.dimmer_integration;
  $("#wireless-dimmer-levels").hidden=!appearance.dimmer_integration;
  for(const [key] of dimmerLevels){
-  const slider=$("#wireless-"+key);
-  if(!slider.matches(":active"))slider.value=appearance[key];
-  $("#wireless-"+key+"-value").textContent=slider.value+"%";
+  syncPercent($("#wireless-"+key),appearance[key]);
  }
  $("#wireless-hide-volume").disabled=mode==="mirror";
  const choice=$("#wireless-mode"),type=$("#wireless-font"),wordWrap=$("#wireless-wrap");
@@ -289,15 +296,38 @@ async function resetMapping(kind,path,label){
   drafts[kind].clear();render();
  }
 }
+function settingsHeading(title){
+ return '<div class="panel-heading"><h2>'+title+'</h2><div class="row"><button class="primary" type="submit" form="settings-form">Save Settings</button>'+help("Save Settings","Applies this page’s settings without restarting OCD.")+'</div></div>';
+}
+function dynamicInputForm(c){
+ return '<form id="settings-form" class="panel">'+settingsHeading("Dynamic Input")+
+ '<div class="row"><label><input name="dynamic_naming" type="checkbox" '+(c.dynamic_naming?'checked':'')+'> Enable Dynamic Input Naming</label>'+help('Enable Dynamic Input Naming','Rename enabled inputs automatically. Turning this off leaves receiver monitoring and both displays running.')+'</div>'+
+ '<p class="muted" id="naming-status" aria-live="polite">'+namingStatus(c.dynamic_naming,c.paused)+'</p>'+
+ '<div class="field"><div class="help-label"><label for="naming-mode">Dynamic Input Naming Mode</label>'+help("Dynamic Input Naming Mode","Choose Listening mode for the active processing mode, or Audio codec for the source audio format. This changes the input name, not the dashboard mirror.")+'</div><select id="naming-mode" name="priority"><option value="LISTENING_MODE" '+(c.priority==="LISTENING_MODE"?"selected":"")+'>Listening mode</option><option value="CODEC" '+(c.priority==="CODEC"?"selected":"")+'>Audio codec</option></select></div><div class="row display-timing"><label><input name="show_original_before_switch" type="checkbox" '+(c.show_original_before_switch?"checked":"")+'> Show Input Name briefly</label>'+help('Show Input Name briefly','Shows the saved original input name for the selected duration before switching to the mapped name. Selecting this turns off the other timing option.')+'<label class="duration"><input name="original_name_seconds" type="number" min="1" max="300" step="1" required aria-label="Input name duration in seconds" value="'+e(c.original_name_seconds??1)+'"> seconds</label></div><div class="row display-timing"><label><input name="show_display_type_briefly" type="checkbox" '+(c.show_display_type_briefly?"checked":"")+'> <span id="mapped-name-label">'+mappedNameLabel(c.priority)+'</span></label>'+help('Show mapped name briefly','Shows each changed codec or listening-mode alias for the selected duration, then restores the saved original input name. Selecting this turns off Show Input Name briefly.')+'<label class="duration"><input name="display_type_seconds" type="number" min="1" max="300" step="1" required aria-label="Mapped name duration in seconds" value="'+e(c.display_type_seconds??1)+'"> seconds</label></div><div class="row"><label><input name="menu_protection" type="checkbox" '+(c.menu_protection?"checked":"")+'> Protect Setup Menus</label>'+help('Protect Setup Menus','Waits for a normal receiver display before automatic naming, then checks the live display again. If the receiver does not push a display update, Pause then Resume after leaving the menu.')+'</div><p class="muted">The receiver shows up to nine name bytes before clipping.</p></form>';
+}
+function bindDynamicInput(){
+ const timingForm=$("#settings-form");
+ timingForm.elements.dynamic_naming.onchange=()=>{$("#naming-status").textContent=namingStatus(timingForm.elements.dynamic_naming.checked,state.settings.paused)};
+ bindDisplayTiming(timingForm);
+ timingForm.elements.priority.onchange=()=>{$("#mapped-name-label").textContent=mappedNameLabel(timingForm.elements.priority.value)};
+ timingForm.onsubmit=ev=>{
+  ev.preventDefault();
+  const f=ev.target.elements;
+  post("settings",{dynamic_naming:f.dynamic_naming.checked,priority:f.priority.value,
+   show_original_before_switch:f.show_original_before_switch.checked,original_name_seconds:Number(f.original_name_seconds.value),
+   show_display_type_briefly:f.show_display_type_briefly.checked,display_type_seconds:Number(f.display_type_seconds.value),
+   menu_protection:f.menu_protection.checked});
+ };
+}
 function render(){if(!state)return;closeHelp();updateHeader();const s=state.status,c=state.settings;
 const root=$("#content");
 if(page==="wireless"){
  root.innerHTML='<div class="panel wireless-options">'+
  '<label for="wireless-mode">'+fieldHelp("Display mode","INFO shows the incoming format, not the speaker layout. Mirror follows the receiver’s current line.")+'</label><select id="wireless-mode">'+
- '<option value="mirror">Mirror receiver display</option>'+
- '<option value="listening">Full listening mode</option>'+
- '<option value="codec">Full audio codec</option>'+
- '<option value="info">INFO – Input format</option></select>'+
+ '<option value="mirror">Mirror Dashboard</option>'+
+ '<option value="listening">Listening Mode</option>'+
+ '<option value="codec">Audio Codec</option>'+
+ '<option value="info">INFO - Input Format</option></select>'+
  '<p class="muted" id="wireless-description"></p>'+
  '<label for="wireless-font">'+fieldHelp("Font","The display scales to each screen automatically.")+'</label><select id="wireless-font">'+
  fontOptions()+'</select>'+
@@ -320,9 +350,8 @@ if(page==="wireless"){
   saveWireless({dimmer_integration:ev.target.checked});
  };
  for(const [key] of dimmerLevels){
-  const slider=$("#wireless-"+key);
-  slider.oninput=()=>{$("#wireless-"+key+"-value").textContent=slider.value+"%"};
-  slider.onchange=()=>saveWireless({[key]:slider.valueAsNumber});
+  const select=$("#wireless-"+key);
+  select.onchange=()=>saveWireless({[key]:Number(select.value)});
  }
  $("#wireless-mode").onchange=ev=>saveWireless({mode:ev.target.value});
  $("#wireless-text-color").onchange=ev=>saveWireless({text_color:ev.target.value});
@@ -333,8 +362,8 @@ if(page==="wireless"){
  $("#wireless-hide-volume").onchange=ev=>saveWireless({hide_volume:ev.target.checked});
  updateWireless();
 }
-if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Receiver display'+help("Receiver display","Bright indicators show reported status. Dim icons mark inactive or unreported positions.")+'</h2><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions(true)+'</select></label></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});bindInactive("dashboard");const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
-if(page==="inputs"){root.innerHTML='<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore turns off automatic naming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and turns off automatic naming until you enable it in Settings.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and turns off automatic naming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and turn off automatic naming?"))post("action",{id:"all",action:"restore"})}}
+if(page==="dashboard"){root.innerHTML='<a class="banner-link" href="https://github.com/lamb0985/onkyo-codec-display" target="_blank" rel="noopener noreferrer" aria-label="OCD on GitHub"><img class="banner" src="/banner.png" alt="OCD receiver display banner"></a><div class="panel"><div class="panel-heading"><h2>Emulated Receiver Display'+help("Emulated Receiver Display","Bright indicators show reported status. Dim icons mark inactive or unreported positions.")+'</h2><div class="display-options"><label for="dashboard-font">Font <select id="dashboard-font">'+fontOptions()+'</select></label>'+inactiveControls("dashboard")+'</div></div><div id="front-panel"></div><div class="muted" id="receiver-message">'+e(s.message)+'</div>'+receiverControls(s,c)+'</div><div class="stats">'+dashboardStats(s).map(([a,b,h])=>'<div class="stat"><label>'+fieldHelp(a,h)+'</label><strong>'+e(b||"—")+'</strong></div>').join("")+'</div>';$("#receiver-control-panel").onclick=ev=>{const key=ev.target.closest("[data-remote]");if(key&&!key.disabled)pressRemote(key.dataset.remote)};$("#power-on").onclick=()=>post("receiver-control",{action:"power",value:"on"});$("#power-off").onclick=()=>post("receiver-control",{action:"power",value:"standby"});$("#receiver-input").onchange=ev=>{const value=ev.target.value;ev.target.blur();if(value)post("receiver-control",{action:"input",value})};$("#receiver-mode").onchange=selectMode;for(const id of ["receiver-input","receiver-mode"])$("#"+id).addEventListener("blur",()=>{if(page==="dashboard"&&state)updateDashboard()});bindInactive("dashboard");const font=$("#dashboard-font");font.value=dashboardFont();font.onchange=()=>{try{localStorage.setItem("ocd-dashboard-font",font.value)}catch{}drawDashboardReadout()};updateDashboardPanel(s)}
+if(page==="inputs"){root.innerHTML=dynamicInputForm(c)+'<div class="panel"><h2>Input names</h2>'+'<p class="muted">Original names are captured automatically. Edit them to set the restoration name. Test lasts 10 seconds; Restore turns off automatic naming.</p><button class="danger" id="restore-all">Restore all original names</button>'+help('Restore all original names','Restores all saved original input names and turns off automatic naming until you enable it in Dynamic Input above.')+'<div class="table-wrap"><table><thead><tr><th>Input</th><th>Factory'+help('Factory','Receiver factory input name.')+'</th><th>Original name'+help('Original name','Saved user input name used during restoration. Edit and Save to change it.')+'</th><th>Current'+help('Current','Current receiver input name reported by OCD.')+'</th><th>Last applied'+help('Last applied','Last alias written by OCD.')+'</th><th>Enabled'+help('Enabled','Turns automatic renaming on or off for this input; Save applies the change.')+'</th><th>Actions'+help('Actions','Save: saves this input’s original name and enabled state. Restore: restores the saved original name and turns off automatic naming. Test: temporarily displays a supplied test name for 10 seconds.')+'</th></tr></thead><tbody>'+Object.entries(state.inputs).map(([id,v])=>'<tr data-id="'+e(id)+'"><td>'+e(id)+'</td><td>'+e(v.factory_name)+'</td><td><input class="original" maxlength="'+c.name_limit+'" value="'+e(v.original_name||"")+'" placeholder="Not captured"></td><td class="live-current">'+e(v.current_name||"—")+'</td><td class="live-applied">'+e(v.last_applied_name||"—")+'</td><td><input class="enabled" type="checkbox" '+(v.enabled?"checked":"")+'></td><td><button data-action="save-input">Save</button> <button data-action="restore">Restore</button> <button data-action="test">Test</button></td></tr>').join("")+'</tbody></table></div></div>';bindDynamicInput();$("#restore-all").onclick=()=>{if(confirm("Restore all captured input names and turn off automatic naming?"))post("action",{id:"all",action:"restore"})}}
 if(page==="mappings"){
  const column=mapping==="listening_modes"?"Listening Mode":"Audio Codec";
  const rows=Object.entries(state.mappings[mapping]).sort().map(([name,label])=>{
@@ -352,22 +381,20 @@ if(page==="mappings"){
  $("#reset-source").onclick=()=>resetMapping(mapping,"source-mappings","the full first-column names");
 }
 if(page==="settings"){
- root.innerHTML='<div class="panel core-options"><h2>Core Options</h2>'+
+ root.innerHTML='<div class="panel core-options"><form id="settings-form">'+settingsHeading("Core Options")+
  '<div class="grid">'+[["host","Receiver IP / hostname","Network address of your receiver. Leave blank until configured."],["port","eISCP port","Receiver control TCP port. The usual Onkyo port is 60128."]].map(([key,label,h])=>'<div class="field"><div class="help-label"><label for="core-'+key+'">'+e(label)+'</label>'+help(label,h)+'</div><input id="core-'+key+'" form="settings-form" name="'+key+'" '+(key==="host"?"":'type="number" min="1" max="65535" required')+' value="'+e(c[key])+'"></div>').join("")+'</div>'+
  '<div class="field"><label for="audio-poll">'+fieldHelp("Audio polling interval","How often OCD checks the audio format when the receiver sends no update. Shorter intervals detect changes sooner. Default: 2 seconds.")+'</label>'+
  '<div class="row"><input type="range" class="inactive-brightness" id="audio-poll" form="settings-form" name="audio_poll_seconds" min="2" max="60" step="1" value="'+e(c.audio_poll_seconds??2)+'">'+
- '<output class="inactive-brightness-value" for="audio-poll" id="audio-poll-value">'+e(c.audio_poll_seconds??2)+' s</output></div></div>'+
- '<hr><form id="auth-form"><h3>WebUI authentication</h3>'+'<div class="row"><label><input name="REQUIRE_AUTH" type="checkbox" '+(state.auth.REQUIRE_AUTH?"checked":"")+'> Require authentication</label>'+help('Require authentication','Requires a signed-in session for the WebUI and API.')+'</div><div class="field"><label for="local-subnets">Skip login on local subnets</label><input id="local-subnets" name="local_subnets" placeholder="192.168.1.0/24, 192.168.10.0/24" value="'+e((state.auth.local_subnets||[]).join(", "))+'"><p class="muted">Direct connections only. Separate private subnets with commas. Leave blank to require login everywhere. Never include a proxy or gateway.</p></div><div class="grid"><div class="field"><div class="help-label"><label>Username</label>'+help('Username','Username used to sign in to OCD.')+'</div><input name="AUTH_USER" autocomplete="username" value="'+e(state.auth.AUTH_USER)+'"></div><div class="field"><div class="help-label"><label>New password</label>'+help('New password','Enter a new sign-in password or leave blank to keep the existing password.')+'</div><input name="AUTH_PSWD" type="password" autocomplete="new-password" placeholder="Leave blank to retain current password"></div></div><p class="muted">Credentials are stored in auth.json, excluded from exports and logs. Change default credentials and use a trusted LAN or HTTPS.</p><button class="primary" type="submit">Save authentication</button>'+help('Save authentication','Applies authentication settings. You may need to sign in again.')+'</form><hr><h3>Backup and restore</h3>'+'<p class="muted">Export configuration or import a backup for this receiver.</p><div class="row"><button id="export-config">Export config</button>'+help('Export config','Downloads settings, mappings and input names, excluding authentication credentials.')+'<input id="import-file" type="file" accept=".json,application/json"><button id="import-config">Import config</button>'+help('Import config','Replaces current settings and mappings with the selected JSON backup after confirmation.')+'</div></div>'+
- '<form id="settings-form" class="panel"><h2>Dynamic Input</h2>'+
- '<div class="row"><label><input name="dynamic_naming" type="checkbox" '+(c.dynamic_naming?'checked':'')+'> Enable Dynamic Input Naming</label>'+help('Enable Dynamic Input Naming','Rename enabled inputs automatically. Turning this off leaves receiver monitoring and both displays running.')+'</div>'+
- '<p class="muted" id="naming-status" aria-live="polite">'+namingStatus(c.dynamic_naming,c.paused)+'</p>'+
- '<div class="field"><div class="help-label"><label for="naming-mode">Dynamic Input Naming Mode</label>'+help("Dynamic Input Naming Mode","Choose Listening mode for the active processing mode, or Audio codec for the source audio format. This changes the input name, not the dashboard mirror.")+'</div><select id="naming-mode" name="priority"><option value="LISTENING_MODE" '+(c.priority==="LISTENING_MODE"?"selected":"")+'>Listening mode</option><option value="CODEC" '+(c.priority==="CODEC"?"selected":"")+'>Audio codec</option></select></div><div class="row display-timing"><label><input name="show_original_before_switch" type="checkbox" '+(c.show_original_before_switch?"checked":"")+'> Show Input Name briefly</label>'+help('Show Input Name briefly','Shows the saved original input name for the selected duration before switching to the mapped name. Selecting this turns off the other timing option.')+'<label class="duration"><input name="original_name_seconds" type="number" min="1" max="300" step="1" required aria-label="Input name duration in seconds" value="'+e(c.original_name_seconds??1)+'"> seconds</label></div><div class="row display-timing"><label><input name="show_display_type_briefly" type="checkbox" '+(c.show_display_type_briefly?"checked":"")+'> <span id="mapped-name-label">'+mappedNameLabel(c.priority)+'</span></label>'+help('Show mapped name briefly','Shows each changed codec or listening-mode alias for the selected duration, then restores the saved original input name. Selecting this turns off Show Input Name briefly.')+'<label class="duration"><input name="display_type_seconds" type="number" min="1" max="300" step="1" required aria-label="Mapped name duration in seconds" value="'+e(c.display_type_seconds??1)+'"> seconds</label></div><div class="row"><label><input name="menu_protection" type="checkbox" '+(c.menu_protection?"checked":"")+'> Protect Setup Menus</label>'+help('Protect Setup Menus','Waits for a normal receiver display before automatic naming, then checks the live display again. If the receiver does not push a display update, Pause then Resume after leaving the menu.')+'</div><div class="row"><label><input name="auto_standby_fallback" type="checkbox" '+(c.auto_standby_fallback?"checked":"")+'> Show AUTO STBY when the receiver does not report it</label>'+help('AUTO STBY','Enable only if Auto Standby is on. A reported On or Off overrides this fallback.')+'</div><p class="muted">The receiver shows up to nine name bytes before clipping. Settings are applied without restarting OCD.</p><button class="primary" type="submit">Save settings</button>'+help('Save settings','Applies these receiver and display settings without restarting OCD.')+'</form>';
+ '<output class="inactive-brightness-value" for="audio-poll" id="audio-poll-value">'+e(c.audio_poll_seconds??2)+' s</output></div></div>'+'</form>'+
+ '<hr><form id="auth-form"><h3>WebUI authentication</h3>'+'<div class="row"><label><input name="REQUIRE_AUTH" type="checkbox" '+(state.auth.REQUIRE_AUTH?"checked":"")+'> Require authentication</label>'+help('Require authentication','Requires a signed-in session for the WebUI and API.')+'</div><div class="field"><label for="local-subnets">Skip login on local subnets</label><input id="local-subnets" name="local_subnets" placeholder="192.168.1.0/24, 192.168.10.0/24" value="'+e((state.auth.local_subnets||[]).join(", "))+'"><p class="muted">Direct connections only. Separate private subnets with commas. Leave blank to require login everywhere. Never include a proxy or gateway.</p></div><div class="grid"><div class="field"><div class="help-label"><label>Username</label>'+help('Username','Username used to sign in to OCD.')+'</div><input name="AUTH_USER" autocomplete="username" value="'+e(state.auth.AUTH_USER)+'"></div><div class="field"><div class="help-label"><label>New password</label>'+help('New password','Enter a new sign-in password or leave blank to keep the existing password.')+'</div><input name="AUTH_PSWD" type="password" autocomplete="new-password" placeholder="Leave blank to retain current password"></div></div><p class="muted">Credentials are stored in auth.json, excluded from exports and logs. Change default credentials and use a trusted LAN or HTTPS.</p><button class="primary" type="submit">Save authentication</button>'+help('Save authentication','Applies authentication settings. You may need to sign in again.')+'</form><hr><h3>Backup and restore</h3>'+'<p class="muted">Export configuration or import a backup for this receiver.</p><div class="row"><button id="export-config">Export config</button>'+help('Export config','Downloads settings, mappings and input names, excluding authentication credentials.')+'<input id="import-file" type="file" accept=".json,application/json"><button id="import-config">Import config</button>'+help('Import config','Replaces current settings and mappings with the selected JSON backup after confirmation.')+'</div><hr><div class="row"><label><input form="settings-form" name="auto_standby_fallback" type="checkbox" '+(c.auto_standby_fallback?"checked":"")+'> Show AUTO STBY when the receiver does not report it</label>'+help('AUTO STBY','Enable only if Auto Standby is on. A reported On or Off overrides this fallback.')+'</div></div>';
  const timingForm=$("#settings-form");
  timingForm.elements.audio_poll_seconds.oninput=ev=>{$("#audio-poll-value").textContent=ev.target.value+" s"};
- timingForm.elements.dynamic_naming.onchange=()=>{$("#naming-status").textContent=namingStatus(timingForm.elements.dynamic_naming.checked,state.settings.paused)};
- bindDisplayTiming(timingForm);
- timingForm.elements.priority.onchange=()=>{$("#mapped-name-label").textContent=mappedNameLabel(timingForm.elements.priority.value)};
- timingForm.onsubmit=ev=>{ev.preventDefault();const f=ev.target;post("settings",{host:f.elements.host.value,port:Number(f.elements.port.value),audio_poll_seconds:f.elements.audio_poll_seconds.valueAsNumber,dynamic_naming:f.dynamic_naming.checked,priority:f.priority.value,show_original_before_switch:f.show_original_before_switch.checked,original_name_seconds:Number(f.original_name_seconds.value),show_display_type_briefly:f.show_display_type_briefly.checked,display_type_seconds:Number(f.display_type_seconds.value),menu_protection:f.menu_protection.checked,auto_standby_fallback:f.auto_standby_fallback.checked})};
+ timingForm.onsubmit=ev=>{
+  ev.preventDefault();
+  const fields=ev.target.elements;
+  post("settings",{host:fields.host.value,port:Number(fields.port.value),
+   audio_poll_seconds:fields.audio_poll_seconds.valueAsNumber,auto_standby_fallback:fields.auto_standby_fallback.checked});
+ };
  $("#auth-form").onsubmit=async ev=>{ev.preventDefault();const f=ev.target;if(!confirm("Apply authentication changes? You may need to sign in again."))return;const data={REQUIRE_AUTH:f.REQUIRE_AUTH.checked,AUTH_USER:f.AUTH_USER.value,local_subnets:f.local_subnets.value.split(/[\s,;]+/).filter(Boolean)};if(f.AUTH_PSWD.value)data.AUTH_PSWD=f.AUTH_PSWD.value;try{const r=await apiFetch("/api/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();if(!r.ok)throw Error(a.error||r.status);toast("Authentication updated; reloading");location.reload()}catch(err){toast(err.message)}};
  $("#export-config").onclick=async()=>{const res=await apiFetch("/api/export");if(!res.ok){toast("Export failed");return}const a=document.createElement("a");a.href=URL.createObjectURL(await res.blob());a.download="ocd-config.json";a.click();URL.revokeObjectURL(a.href)};
  $("#import-config").onclick=async()=>{try{const f=$("#import-file").files[0];if(!f)throw Error("Select a configuration file");if(confirm("Replace current settings and mappings?"))post("import",JSON.parse(await f.text()))}catch(err){toast(err.message)}}}
@@ -393,10 +420,10 @@ function applyState(next,force=false){
  if(state?.wireless&&next.wireless&&next.wireless.revision<state.wireless.revision)next.wireless=state.wireless;
  state=next;updateHeader();if(page==="logs"&&$("#log-content")){updateCapture();updateLogs($("#log-content"))}
  else if(force||!$("#content").children.length)render();
- else if(page==="settings"&&$("#naming-status"))$("#naming-status").textContent=namingStatus($("#settings-form").elements.dynamic_naming.checked,next.settings.paused);
  else if(page==="dashboard")updateDashboard();
  else if(page==="wireless")updateWireless();
  else if(page==="inputs"){
+   $("#naming-status").textContent=namingStatus($("#settings-form").elements.dynamic_naming.checked,next.settings.paused);
   document.querySelectorAll('#content tr[data-id]').forEach(row=>{
    const input=state.inputs[row.dataset.id];if(!input)return;
    row.querySelector(".live-current").textContent=displayText(input.current_name||"—");

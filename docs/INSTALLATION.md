@@ -34,7 +34,7 @@ Set ONKYO_IP to your receiver's address or leave it blank and configure it in th
 
 ### First sign-in
 
-Use one installation method per receiver. Sign in with **admin / admin** on first startup unless you set different credentials, then change them in **Settings → WebUI authentication**. Keep the configuration directory private and backed up. Disable naming with **Settings → Dynamic Input → Enable Dynamic Input Naming**.
+Use one installation method per receiver. Sign in with **admin / admin** on first startup unless you set different credentials, then change them in **Settings → WebUI authentication**. Keep the configuration directory private and backed up. Disable naming with **Input Management → Dynamic Input → Enable Dynamic Input Naming**.
 
 [Environment variables](REFERENCE.md#environment-variables) · [Authentication](REFERENCE.md#authentication) · [Receiver settings and troubleshooting](REFERENCE.md)
 

@@ -214,7 +214,7 @@ class TestOCD(unittest.TestCase):
             self.assertEqual(m.status["listening_mode"],"Dolby Atmos")
             s.settings["dynamic_naming"]=True
             m.poll(r)
-            m.update_wireless({"inactive_brightness":42,"font":"inter"})
+            m.update_wireless({"inactive_brightness":42,"font":"round"})
             m.poll(r);r.rename.assert_called_once_with("10","Atmos")
             self.assertFalse(s.settings["paused"])
 

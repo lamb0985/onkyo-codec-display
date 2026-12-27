@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app import Manager, Store, ThreadingHTTPServer, handler, WIRELESS_FONT_FILES, WIRELESS_FONTS
+from app import Manager, Store, ThreadingHTTPServer, handler, WIRELESS_FONTS
 
 
 class WirelessSyncTests(unittest.TestCase):
@@ -34,14 +34,14 @@ class WirelessSyncTests(unittest.TestCase):
             try:
                 post({"mode":"codec"},expected=401)
                 phone,screen=login(),login()
-                for name in WIRELESS_FONT_FILES:
-                    font=client()
-                    try:
-                        font.request("GET","/fonts/"+name+".woff2",headers={"Cookie":screen})
-                        response=font.getresponse()
-                        self.assertEqual((response.status,response.getheader("Content-Type")),(200,"font/woff2"))
-                        self.assertEqual(response.read()[:4],b"wOF2")
-                    finally: font.close()
+                icon=client()
+                try:
+                    icon.request("GET","/icon.png",headers={"Cookie":screen})
+                    response=icon.getresponse()
+                    self.assertEqual((response.status,response.getheader("Content-Type")),(200,"image/png"))
+                    self.assertEqual(response.read()[:8],b"\x89PNG\r\n\x1a\n")
+                finally: icon.close()
+                post({"font":"orbitron"},phone,expected=400)
                 post({"enabled":True},path="/api/fld-capture",expected=401)
                 post({"enabled":1},phone,path="/api/fld-capture",expected=400)
                 post({"enabled":True},phone,path="/api/fld-capture")
@@ -87,11 +87,11 @@ class WirelessSyncTests(unittest.TestCase):
                 self.assertEqual(manager.snapshot()["wireless"],latest)
                 latest=post({"hide_volume":True},phone)[0]["wireless"]
                 self.assertTrue(receive()["wireless"]["hide_volume"])
-                latest=post({"mode":"info","font":"orbitron","inactive_brightness":60,"show_empty":True},phone)[0]["wireless"]
+                latest=post({"mode":"info","font":"mono","inactive_brightness":60,"show_empty":True},phone)[0]["wireless"]
                 self.assertEqual(receive()["wireless"],latest)
                 self.assertTrue(latest["show_empty"])
                 self.assertEqual(latest["inactive_brightness"],60)
-                self.assertEqual(len(WIRELESS_FONTS),25)
+                self.assertEqual(len(WIRELESS_FONTS),5)
                 self.assertFalse(store.settings["paused"])
                 restarted=Manager(Store(Path(directory)))
                 self.assertEqual(restarted.snapshot()["wireless"],latest)

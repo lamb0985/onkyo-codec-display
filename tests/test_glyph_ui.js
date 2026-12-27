@@ -95,7 +95,9 @@ const labels=Array.from(remoteHTML.matchAll(/<(?:button|span) [^>]*>([^<]+)<\\/(
 assert.deepEqual(labels.slice(-21),["Power On","Power Off","Mute","Q. Menu","↑","Info","←","Enter","→","Setup","↓","Return","−","(SEL.)","+","−","(VOL.)","+","Movie/TV","Music","Game"]);
 assert(remoteHTML.indexOf('id="receiver-mode"')<remoteHTML.indexOf('class="remote-keys"'));
 assert(!remoteHTML.includes('id="receiver-volume"')&&!remoteHTML.includes('−32.0'));
-assert(remoteHTML.includes('id="dashboard-brightness"')&&remoteHTML.includes('id="dashboard-show-empty"'));
+assert(!remoteHTML.includes('id="dashboard-brightness"')&&!remoteHTML.includes('id="dashboard-show-empty"'));
+assert.equal(fontOptions().match(/<option /g).length,5);
+assert(fontOptions().includes("Onkyo matrix"));
 assert(panelMarkup({connected:true,power:"standby",display:"—"},{dashboard:true}).includes('data-unit=""></pre>'));
 assert(panelMarkup({connected:true,power:"on",native_display:"Volume   -32.0"},{dashboard:true}).includes('Volume   -32.0'));
 assert(remoteHTML.includes('aria-pressed="true"'));
@@ -111,7 +113,8 @@ assert(source.includes('name="dynamic_naming"'));
 assert(source.includes('dynamic_naming:f.dynamic_naming.checked'));
 assert(source.includes('paused:!state.settings.paused'));
 assert(source.indexOf("Core Options")<source.indexOf("Backup and restore"));
-assert(source.indexOf("Backup and restore")<source.indexOf("<h2>Dynamic Input</h2>"));
+assert(source.indexOf("Backup and restore")<source.indexOf('name="auto_standby_fallback"'));
+assert(source.includes('settingsHeading("Dynamic Input")')&&source.includes('root.innerHTML=dynamicInputForm(c)+'));
 assert(!source.includes("<details"));
 assert(!source.includes('Physical display width'));
 assert(!source.includes('f.display_width'));
@@ -142,7 +145,8 @@ const dimmerMarkup=dimmerControls();
 assert(dimmerMarkup.includes("Dimmer integration"));
 for(const [key,name] of [["dim00","Bright"],["dim01","Dim"],["dim02","Dark"]]){
  assert(dimmerMarkup.includes('for="wireless-'+key+'">'+name+'</label>'));
- assert(dimmerMarkup.includes('id="wireless-'+key+'" type="range" min="0" max="100" step="1"'));
+ assert(dimmerMarkup.includes('<select id="wireless-'+key+'">'));
+ assert.equal((dimmerMarkup.match(/<option /g)||[]).length,63);
 }
 `,context);
 

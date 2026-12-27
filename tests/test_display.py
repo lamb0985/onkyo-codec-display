@@ -15,6 +15,21 @@ class WirelessDisplayTest(unittest.TestCase):
         self.manager.handle_push(message,1,self.store.settings,self.store.inputs)
         return self.manager.display_snapshot()
 
+    def test_old_font_falls_back_and_routine_notes_do_not_flood_logs(self):
+        self.store.save("wireless.json",dict(self.store.wireless,font="inter",inactive_brightness=42))
+        saved=Store(self.store.directory).wireless
+        self.assertEqual((saved["font"],saved["inactive_brightness"]),("matrix",42))
+        notes=("Monitoring receiver updates; dynamic input naming is off",
+               "Monitoring receiver-pushed updates","Waiting for receiver audio confirmation")
+        for _ in range(10):
+            for message in notes: self.manager.note(message)
+        self.assertEqual(self.manager.status["message"],notes[-1])
+        self.manager.log("Receiver communication: lost")
+        self.manager.note("Connected; listening for receiver-pushed updates")
+        self.manager.note(notes[0])
+        self.assertEqual([row["message"] for row in self.manager.logbuf],
+                         [*notes,"Receiver communication: lost","Connected; listening for receiver-pushed updates",notes[0]])
+
     def test_dimmer_settings_and_receiver_reports(self):
         self.assertFalse(self.store.wireless["dimmer_integration"])
         for key in ("dim00","dim01","dim02"):
@@ -27,7 +42,7 @@ class WirelessDisplayTest(unittest.TestCase):
         self.assertEqual(self.push("DIM01")["dimmer"],"01")
         self.assertEqual(self.push("DIMN/A")["dimmer"],"01")
         self.assertEqual(self.push("DIM03")["dimmer"],"01")
-        self.push("PWR00")
+        self.assertEqual(self.push("PWR00")["dimmer"],"01")
         self.assertNotIn("dimmer",self.push("PWR01"))
 
     def test_lamps_follow_reported_audio_not_wireless_label_or_input_channels(self):

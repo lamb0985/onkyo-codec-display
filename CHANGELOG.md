@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.44: Moved Dynamic Input to Input Management and the AUTO STBY fallback to the bottom of Core Options. Both pages now have Save Settings at the top. Reduced repetitive Live Logs entries, used the OCD icon in the sidebar, and renamed the dashboard panel and wireless modes. Both displays share five fonts and 5% brightness menus. Wireless dimming also uses 5% menus. The wireless splash now plays before standby blackout.
+
 - 0.2.43: Added optional **Dimmer integration** to Wireless Display. Set independent dimming percentages for Bright, Dim and Dark. A 100% setting blacks out the screen without disconnecting it. OCD reads the initial level and follows receiver pushes without periodic dimmer queries.
 
 - 0.2.42: Detect audio changes without a receiver push using read-only audio checks on the existing connection. Set **Settings → Core Options → Audio polling interval** to 2–60 seconds (default 2). Temporary `N/A` poll replies preserve the last valid format.
