@@ -186,6 +186,7 @@ for(const font of Object.keys(wirelessFonts)){
  assert.equal(grid("",font,0).dots.length,0);
  assert.equal(grid(pair,font,0).dots.length,44);
 }
+assert.equal(grid("j","matrix",0).dots.length,8);
 const pure={...status,power:"on",pure_audio:true,display:"Pure Audio"};
 assert.equal(wirelessReadout(pure,{mode:"codec"},true)[0],"Pure Audio");
 assert(!panelMarkup({...pure,blackout:true}).includes("<pre"));
