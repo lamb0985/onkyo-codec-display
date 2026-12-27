@@ -160,6 +160,18 @@ class TestOCD(unittest.TestCase):
             self.assertTrue(Store(path).settings["dynamic_naming"])
             with self.assertRaises(ValueError):
                 validate_settings({"dynamic_naming":"false"},settings)
+    def test_audio_poll_settings(self):
+        self.assertEqual(DEFAULT_SETTINGS["audio_poll_seconds"],2)
+        for value in (2,60):
+            self.assertEqual(validate_settings({"audio_poll_seconds":value},DEFAULT_SETTINGS)["audio_poll_seconds"],value)
+        for value in (1,61,True,2.5,"2"):
+            with self.assertRaises(ValueError):
+                validate_settings({"audio_poll_seconds":value},DEFAULT_SETTINGS)
+        with TemporaryDirectory() as td:
+            s=Store(Path(td))
+            s.save("config.json",dict(s.settings,audio_poll_seconds=60))
+            self.assertEqual(Store(Path(td)).settings["audio_poll_seconds"],60)
+
     def test_setting_validation(self):
         self.assertNotIn("interval",validate_settings({"interval":300},DEFAULT_SETTINGS))
         self.assertNotIn("add_padding",validate_settings({"add_padding":True},dict(DEFAULT_SETTINGS,add_padding=True)))

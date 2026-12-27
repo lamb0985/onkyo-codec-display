@@ -207,6 +207,32 @@ class TestPush(unittest.TestCase):
             finally:
                 stop.set(); worker.join(3); avr.close()
 
+    def test_audio_poll_without_push_keeps_last_format_until_pcm(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            avr.audio="IFAHDMI 1,Dolby Audio - DD+,48 kHz,5.1 ch,Dolby Audio - Surr,5.1.4 ch,"
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,priority="CODEC")
+            s.inputs["10"].update(original_name="BD/DVD",current_name="Atmos")
+            m=Manager(s);m.update_wireless({"mode":"info"})
+            stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring" and m.status["audio_format"]=="Dolby Audio - DD+"))
+                before=len(avr.commands)
+                avr.audio="IFAN/A"
+                self.assertTrue(wait_for(lambda:len(avr.commands)>before,3))
+                self.assertTrue(wait_for(lambda:m.transport.last_audio_at>avr.command_times[before][0]))
+                self.assertEqual(avr.commands[before:],["IFAQSTN"])
+                self.assertEqual(m.status["audio_format"],"Dolby Audio - DD+")
+                avr.audio="IFAHDMI 1,PCM,44.1 kHz,2.0 ch,Dolby Audio - Surr,5.1.4 ch,"
+                self.assertTrue(wait_for(lambda:avr.name=="PCM" and m.status["operation"]=="monitoring",3))
+                self.assertEqual(m.display_snapshot()["info"],"PCM        2.0")
+                self.assertEqual(m.status["output_channels"],"5.1.4 ch")
+                self.assertEqual(avr.connections,1)
+                self.assertEqual([c for c in avr.commands[before:] if c.startswith("sNMCSL")],["sNMCSLBD NMPCM"])
+            finally:
+                stop.set();worker.join(2);avr.close()
+
     def test_persistent_session_idle_menu_resume_and_pause(self):
         with TemporaryDirectory() as td:
             avr=MockAVR()

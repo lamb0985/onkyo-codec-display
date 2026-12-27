@@ -4,7 +4,7 @@
 
 OCD mirrors your Onkyo receiver’s front panel in a browser. Use a phone, tablet or monitor as a [wireless display](docs/REFERENCE.md#wireless-display-behavior), or let OCD show the current codec or listening mode on the receiver itself by renaming the active input over eISCP.
 
-**[Preview 0.2.41](CHANGELOG.md)** · Input renaming verified on the TX-RZ50. Other models are unconfirmed. Independent project, not affiliated with Onkyo.
+**[Preview 0.2.42](CHANGELOG.md)** · Input renaming verified on the TX-RZ50. Other models are unconfirmed. Independent project, not affiliated with Onkyo.
 
 ## Quick start
 

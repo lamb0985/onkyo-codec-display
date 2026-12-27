@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.42: Detect audio changes without a receiver push using read-only audio checks on the existing connection. Set **Settings → Core Options → Audio polling interval** to 2–60 seconds (default 2). Temporary `N/A` poll replies preserve the last valid format.
+
 - 0.2.41: **Show empty characters** now changes only the dim dots on the dashboard and wireless display. Lit text, the two-cell Dolby glyph and dB stay in place. Dot matrix uses its original pixel size again. Short labels align to whole cells in both states. Fixed lowercase j and adjusted font sizing to fit visible letters within seven rows.
 
 - 0.2.40: add empty character cells and inactive brightness controls to Dashboard and Wireless Display. Keep text inside the cells across fonts. Remove the separate dashboard volume meter and empty-panel dash; retain the receiver readout and volume keys.

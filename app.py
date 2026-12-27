@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.41"
+VERSION = "0.2.42"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -342,7 +342,7 @@ def webui_port():
         raise ValueError("WEBUI_PORT must be between 1 and 65535")
     return port
 
-DEFAULT_SETTINGS = {"host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "dynamic_naming": True, "auto_standby_fallback": False}
+DEFAULT_SETTINGS = {"audio_poll_seconds": 2, "host": receiver_address(), "port": receiver_port(), "priority": "LISTENING_MODE", "show_original_before_switch": env_bool("SHOW_ORIGINAL_BEFORE_SWITCH",False), "original_name_seconds": ORIGINAL_NAME_SECONDS, "show_display_type_briefly": False, "display_type_seconds": DISPLAY_TYPE_SECONDS, "menu_protection": env_bool("MENU_PROTECTION",True), "name_limit": int(os.getenv("NAME_LIMIT","10")), "display_width": 14, "paused": False, "dynamic_naming": True, "auto_standby_fallback": False}
 DEFAULT_AUTH = {"REQUIRE_AUTH": env_bool("REQUIRE_AUTH", True), "AUTH_USER": os.getenv("AUTH_USER", "admin"), "AUTH_PSWD": os.getenv("AUTH_PSWD", "admin")}
 
 LOCAL_RANGES=tuple(ipaddress.ip_network(s) for s in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"))
@@ -608,6 +608,8 @@ class Store:
                 if isinstance(label,str) and ("\x12" in label or "\x13" in label):
                     table[name]=safe_legacy_label(label) or "DD"
         for k, v in DEFAULT_SETTINGS.items(): self.settings.setdefault(k,v)
+        if not valid_audio_interval(self.settings["audio_poll_seconds"]):
+            self.settings["audio_poll_seconds"]=DEFAULT_SETTINGS["audio_poll_seconds"]
         # Existing saved configurations retain the old one-second option.
         # Invalid manually edited timing values cannot produce an endless hold.
         if self.settings["show_original_before_switch"] and self.settings["show_display_type_briefly"]:
@@ -756,6 +758,7 @@ class PushReceiver(Receiver):
             self.sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
         self.buffer=bytearray()
         self.events=deque()
+        self.last_audio_at=time.monotonic()
         self.values={}
         self.names={}
         self.closed=False
@@ -802,6 +805,7 @@ class PushReceiver(Receiver):
             return
         # Name and discovery replies are not spontaneous audio/display events.
         if key not in PANEL_REPORTS and key not in ("SLI","IFA","IFV","FLD","LMD","MVL","AMT","DIF","OSD","PWR"): return
+        if key=="IFA": self.last_audio_at=time.monotonic()
         changed=self.values.get(key)!=message
         if changed and key in ("SLI","LMD","IFV"): self.values.pop("IFA",None)
         self.values[key]=message
@@ -1351,7 +1355,7 @@ class Manager:
             self.reset_observation(); self.schedule_event(now,fresh=False)
 
     def follow_up(self,now,settings):
-        """Bounded settling/preview/restore checks, never periodic polling."""
+        """Bounded settling, preview and restore checks."""
         if self.menu_busy or self.power_off or self.overlay_due is not None: return
         if self.event_due is not None and self.event_due>now: return
         operation=self.status.get("operation")
@@ -1630,7 +1634,7 @@ class Manager:
             # Never rename based on a transient/incomplete signal.
             if pushed: r.values.pop("IFA",None)
             self.note("Waiting for receiver audio confirmation","settling")
-            # Bound retries to this DSP transition; no background polling.
+            # Bound retries to this DSP transition.
             self.event_due=min(self.mode_overlay_until,time.monotonic()+MODE_VERIFY_INTERVAL)
             self.event_budget=3
             return
@@ -1641,7 +1645,7 @@ class Manager:
             self.note("Pure Audio; display renaming suspended","menu_protection"); return
         if pushed and not usable_audio(fields) and self.audio_retries<2:
             # A brief no-signal report may be the only push at playback stop.
-            # Re-read IFA, never write from an incomplete report or poll idle.
+            # Re-read IFA, never write from an incomplete report.
             self.audio_retries+=1
             r.values.pop("IFA",None)
             self.event_due=time.monotonic()+MODE_VERIFY_INTERVAL
@@ -1800,10 +1804,26 @@ class Manager:
         if updated:
             self.original_transition=None
             self.note("Monitoring","monitoring")
+    def refresh_audio(self,transport):
+        # A codec can change on the same HDMI input without a push. Only
+        # changed readings go through the normal event and write guards.
+        previous=transport.values.get("IFA")
+        reply=transport.send("IFAQSTN")
+        fields=reply[3:].split(",")
+        if not usable_audio(fields) and not (len(fields)>4 and pure_audio(fields[4])):
+            # A temporary N/A must not replace the last usable observation.
+            if previous is None or any(msg[:3] in ("SLI","LMD","IFV","PWR") for msg in transport.events):
+                transport.values.pop("IFA",None)
+            else:
+                transport.values["IFA"]=previous
+            return
+        current=self.status.get("panel_audio") or []
+        if fields[:6]!=current[:6]:
+            # Preserve the order of any menu/power events received in send().
+            transport.events.append(reply)
+
     def run(self,stop_event=None):
-        # No scheduled receiver polling. Socket receive timeouts are local
-        # only; outgoing commands are bounded to receiver events, explicit
-        # WebUI requests, connection bootstrap, and settling/cleanup.
+        # Pushes and explicit commands take priority over idle audio checks.
         seen_generation=-1; retry_at=0; address=None; retry_delay=0.5; connected_at=0
         while stop_event is None or not stop_event.is_set():
             with self.store.lock:
@@ -1874,8 +1894,7 @@ class Manager:
                 # Wake on an incoming frame or the next genuinely required
                 # deadline. Drain queued frames before acting on audio so a
                 # busy-display event in the same burst takes precedence.
-                # A short local socket wait bounds dispatch latency without
-                # sending idle polling commands to the receiver.
+                # The local socket timeout also bounds the audio timer's latency.
                 timeout=CONTROL_WAKE_INTERVAL if self.event_due is None else max(0.001,min(CONTROL_WAKE_INTERVAL,self.event_due-time.monotonic()))
                 request=self.control_request
                 if request:
@@ -1947,6 +1966,12 @@ class Manager:
                         self.event_due=None
                     else:
                         self.follow_up(time.monotonic(),settings)
+                elif (self.event_due is None and not transport.events and not manual
+                      and self.control_request is None and self.status["power"]=="on"
+                      and not self.power_off and not self.menu_busy and self.overlay_due is None
+                      and self.wireless_audio_due is None and not pure_audio(self.status.get("listening_mode",""))
+                      and now-transport.last_audio_at>=settings["audio_poll_seconds"]):
+                    self.refresh_audio(transport)
             except ReceiverEventPending:
                 if self.store.settings["paused"] or (transport and transport.closed): continue
                 self.reset_observation()
@@ -2090,10 +2115,16 @@ class Manager:
             avatar=hashlib.sha256(profile["image"].encode()).hexdigest() if profile["image"] else None
             return {"profile":{"icon":profile["icon"],"avatar":avatar},"version":VERSION,"wireless":self.store.wireless.copy(),**self.store.snapshot(),"status":status,"logs":logs,"auth":auth,"factory_names":FACTORY_NAMES,"default_names":DEFAULT_MAPS}
 
+def valid_audio_interval(value):
+    return type(value)==int and 2<=value<=60
+
 def validate_settings(data,existing):
     allowed=set(DEFAULT_SETTINGS); result={**existing,**{k:v for k,v in data.items() if k in allowed}}
     if not isinstance(result["host"],str) or len(result["host"])>253 or any(c.isspace() for c in result["host"]): raise ValueError("Invalid receiver host")
     if type(result["port"])!=int or not 1<=result["port"]<=65535: raise ValueError("Invalid receiver port")
+    result.setdefault("audio_poll_seconds",DEFAULT_SETTINGS["audio_poll_seconds"])
+    if not valid_audio_interval(result["audio_poll_seconds"]):
+        raise ValueError("Audio polling interval must be a whole number of seconds (2–60)")
     result.pop("interval",None)  # ignore old configuration and backups
     result.pop("add_padding",None)
     result.pop("restore_no_audio",None)
@@ -2350,7 +2381,7 @@ def handler(manager):
                         store.save("mappings.json",updated)
                         store.mappings=updated;manager.control_generation+=1
                     elif path=="/api/import":
-                        settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("original_name_seconds","show_display_type_briefly","display_type_seconds")},**migrate_monitoring(data["settings"])},store.settings)
+                        settings=validate_settings({**{k:DEFAULT_SETTINGS[k] for k in ("audio_poll_seconds","original_name_seconds","show_display_type_briefly","display_type_seconds")},**migrate_monitoring(data["settings"])},store.settings)
                         if settings["host"]!=store.settings["host"] and any(v["original_name"] is not None for v in store.inputs.values()): raise ValueError("Import cannot change a configured receiver host")
                         inputs=copy.deepcopy(store.inputs); mappings={}
                         legacy_import=data["settings"].get("mapping_schema")!=2
