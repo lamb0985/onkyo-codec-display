@@ -4,6 +4,8 @@
 
 ## Installation
 
+**Automatic naming is on by default.** To use OCD as a display only, leave the receiver address blank until you disable naming in Settings.
+
 The container is named **ocd**. The standard Docker Compose configuration is:
 
 ```yaml
@@ -29,6 +31,12 @@ services:
 ```
 
 Set ONKYO_IP to your receiver's address or leave it blank and configure it in the WebUI. Set TZ to your preferred timezone (UTC by default). To use a different host port in bridge mode (for example 8090), set the mapping to "8090:8080" and leave WEBUI_PORT at 8080. If changing the internal listening port, update the container side of the mapping to match. The Unraid template defaults to PUID=99, PGID=100, UMASK=002; the general Compose defaults remain 1000:100. Start the stack and open the host's port 8080. See [compose.yaml](../compose.yaml) and the [Unraid template](../ocd.xml). To build from source, replace the image directive with `build: .` and run Docker Compose from the checked-out directory. For every installation method, select a dedicated persistent host directory and mount it at `/config`. Replace `./config` in Compose or the Config host path in the Unraid template with your chosen directory. Reuse that same directory when updating OCD; removing an unmounted container discards its settings and original-name backups.
+
+### First sign-in
+
+Use one installation method per receiver. Sign in with **admin / admin** on first startup unless you set different credentials, then change them in **Settings → WebUI authentication**. Keep the configuration directory private and backed up. Disable naming with **Settings → Dynamic Input → Enable Dynamic Input Naming**.
+
+[Environment variables](REFERENCE.md#environment-variables) · [Authentication](REFERENCE.md#authentication) · [Receiver settings and troubleshooting](REFERENCE.md)
 
 ## Dedicated LAN IP (optional)
 
