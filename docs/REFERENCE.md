@@ -7,19 +7,40 @@
 - Dashboard: receiver model, online status, real front-panel readback, input, format, listening mode and output channels. Power On/Off and the main-zone input dropdown send explicit receiver controls on the existing connection, including when automatic naming is off. Resume monitoring before sending receiver commands. Power On requires reachable network standby; if the receiver is disconnected from the network it cannot be powered on by OCD. Unsupported rename sources remain selectable without enabling name writes.
 - Wireless Display: choose a shared display mode and open `/display`. The display runs independently of automatic input naming.
 - Input Management: capture or edit the restoration name, see the current and last applied names, enable individual inputs, manually test and restore names.
-- Audio Mappings: 40 listening-mode mappings and 18 codec mappings, excluding Pure Audio. Alternative receiver spellings resolve to a single editable entry. Printable Unicode is accepted as UTF-8; default labels fit the nine-byte front-panel space. Unsupported glyphs may not render.
+- Audio Mappings: edit, test, save or delete labels. **Save All Changes** saves edits across both tabs. Each reset affects only the active tab. See [default mappings and reset options](AUDIO_MAPPINGS.md).
 - Settings: **Core Options** covers the receiver address, port, WebUI authentication, local subnets and backup/restore. **Dynamic Input** covers automatic naming, mode, timing, menu protection and AUTO STBY fallback.
-- Live Logs: filter, copy or download recent application logs.
-- Audio Mappings includes documented factory labels, row Test/Save/Delete, Save All Changes across both categories. Test uses the active input for a 10-second temporary preview without changing the saved naming preference. Cleanup waits for a safe receiver display. Restore Defaults replaces the mapping tables. AAC is retained as requested, but its exact eISCP input-format label is unverified. Factory labels are from [Onkyo TX-RZ50 listening modes](https://support.onkyousa.com/hc/en-us/articles/9649551709332-TX-RZ50-Listening-Modes-and-Descriptions) and manual pp. 188–190.
-- Backup and restore: export or import configuration and reset mappings to defaults.
+- Live Logs: filter, copy or download recent logs. **Capture FLD** records incoming frames for up to three minutes without sending commands.
+
+### Dashboard and wireless display
+
+The dashboard uses the receiver's reported display line and indicators. The main-zone remote supports power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game shortcuts. The listening-mode list follows the detected source; receiver configuration can further restrict it. OCD reports unconfirmed requests. It does not control Zones 2 and 3.
+
+**Pause** stops receiver monitoring and controls. **Resume** reconnects without changing the naming switch. To monitor without automatic writes, turn off **Enable Dynamic Input Naming**. The dashboard offers five fonts and saves appearance in the current browser. The separate volume meter has been removed; receiver volume text and volume keys remain.
+
+**Show empty characters** fills unused positions with dim 5×7 dots. On both displays, **Inactive icon brightness** controls those dots and inactive indicators. Zero hides both. The toggle never changes the lit text, the two-cell Dolby glyph or dB. The dashboard defaults to empty characters on and brightness 100; wireless defaults to off and zero. Dot matrix is the default font. Both use the same 14-cell layout for native text, including the receiver's spacing.
+
+Speaker indicators follow the reported output layout, not the input channel count. Two and four height channels share HL/HR. Ambiguous positions stay unlit. Red codec indicators require a reported input format. Wi-Fi and AUTO STBY depend on receiver reports; an optional AUTO STBY fallback is in Settings. The small Dolby indicators are solid, unlike the two-cell glyph in the readout.
+
+Pure Audio blanks both panels after three seconds of inactivity. Interaction temporarily wakes the readout without changing the mode. Automatic renaming is suspended during Pure Audio.
+
+### Input management
 
 Manual tests temporarily suspend automatic naming and expire after 10 seconds, with cleanup at the next safe poll. Explicit Restore turns off automatic naming. Re-enable it in Settings → Dynamic Input. Original names are captured from receiver discovery or read before the first write; check these carefully if an earlier prototype has already renamed your inputs.
 
 ### Wireless display behavior
 
-Display mode, font, colors, inactive icon brightness, wrap and volume preferences are shared across screens. Inactive icons are hidden at zero brightness. Tap the screen for fullscreen where supported.
+| Display mode | Readout |
+|---|---|
+| Mirror receiver display | Native front-panel line, including volume and temporary messages |
+| Full listening mode | Saved listening-mode mapping |
+| Full audio codec | Saved audio-codec mapping |
+| INFO – Input format | Incoming audio format and source channel count, like the receiver's INFO screen |
 
-The page uses the authenticated, read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. Turn off **Enable Dynamic Input Naming** to keep monitoring without renaming. Pausing monitoring stops receiver updates on both displays. The screen stays black on standby or loss of receiver status. Only a detected transition from standby to on plays the two-second splash. Opening an already active display does not simulate a new power-on.
+When audio data is unavailable, these views can fall back to the input name and volume. **Hide volume unless volume is changed** shows input and volume for three seconds after an adjustment in the non-mirror views. Mirror always follows the receiver, including temporary messages and volume.
+
+Wireless settings are shared across screens and saved separately in `/config/wireless.json`. Choose from 25 local fonts ([licenses](../web/fonts/LICENSES.txt)), adjust text and indicator colors, or use **Reset colors**. Red status indicators keep their color. Long labels can wrap or scale to one line. Tap the display to toggle fullscreen where supported.
+
+The page uses the read-only `/api/display/events` stream with `/api/display` as a fallback. It does not start another receiver connection, send input-name commands or change the dashboard's settings. The screen stays black on standby or loss of receiver status. Only a detected transition from standby to on plays the two-second splash. Opening an already active display does not simulate a new power-on.
 
 ### Troubleshooting: Wireless Display won’t go fullscreen on iPhone
 
@@ -33,9 +54,11 @@ A web app can hide the browser toolbar, but iOS may still show the home indicato
 
 ## Authentication
 
+**Skip login on local subnets** is opt-in. Enter comma-separated private IPv4 or unique-local IPv6 CIDRs. Each matching direct client has full access. Do not include gateway or reverse proxy addresses. Forwarded requests must authenticate. Clear the field to disable this exception.
+
 Authentication is enabled by default with **admin / admin** on initial startup. Change these credentials immediately in Settings → WebUI authentication; do not expose OCD directly to the internet. Set `REQUIRE_AUTH=False` to disable it on first initialization. Environment variables initialize authentication only if `/config/auth.json` does not exist; saved values take precedence thereafter.
 
-The WebUI uses a dedicated login page and Logout button instead of HTTP Basic Authentication. API clients must POST JSON with `username` and `password` to `/api/login`, retain and send the returned `ocd_session` cookie, and POST an empty JSON object to `/api/logout` to revoke that session. Unauthenticated API requests return HTTP 401. Sessions expire after 12 hours and are invalidated on container restart or authentication changes. The cookie is HttpOnly and SameSite=Strict; for HTTPS behind a reverse proxy, forward the original Host and `X-Forwarded-Proto: https` (Cloudflare CF-Visitor is also supported) to set Secure. The WebUI can change the username, password, and whether authentication is required. Password changes are applied immediately; sign in again with the new credentials. The password is never returned by the API or included in configuration exports or application logs.
+The WebUI has a dedicated login page, a top-right Logout button and an optional profile picture. It does not use HTTP Basic Authentication. API clients must POST JSON with `username` and `password` to `/api/login`, retain and send the returned `ocd_session` cookie, and POST an empty JSON object to `/api/logout` to revoke that session. Unauthenticated API requests return HTTP 401. Sessions expire after 12 hours and are invalidated on container restart or authentication changes. The cookie is HttpOnly and SameSite=Strict; for HTTPS behind a reverse proxy, forward the original Host and `X-Forwarded-Proto: https` (Cloudflare CF-Visitor is also supported) to set Secure. The WebUI can change the username, password, and whether authentication is required. Password changes are applied immediately; sign in again with the new credentials. The password is never returned by the API or included in configuration exports or application logs.
 
 To configure or recover access manually, edit `/config/auth.json` and restart OCD:
 
@@ -51,7 +74,7 @@ The file contains plaintext credentials and is restricted to permission 0600. Ke
 
 ## Environment variables
 
-The deployment templates use the same nine environment variables below. Settings persisted in /config take precedence on restarts, except runtime variables such as WEBUI_PORT, TZ, PUID, PGID and UMASK. Choose Listening mode or Audio codec in WebUI Settings → Dynamic Input Naming Mode; the Docker DISPLAY_MODE option has been removed.
+The deployment templates use the same nine environment variables below. Settings persisted in /config take precedence on restarts, except runtime variables such as WEBUI_PORT, TZ, PUID, PGID and UMASK. Choose Listening mode or Audio codec in WebUI Settings → Dynamic Input → Dynamic Input Naming Mode; the Docker DISPLAY_MODE option has been removed.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -80,9 +103,11 @@ The entrypoint starts as root only to prepare the /config directory and OCD-owne
 
 ## Configuration
 
-`/config/config.json` stores application settings, `inputs.json` tracks factory/original/current/last-applied names and per-input enable state, and `mappings.json` stores the customizable mappings; `auth.json` separately stores authentication credentials. Back up this directory before replacing containers. The app currently supports the TX-RZ50's known renameable input codes; the WebUI does not attempt to write unsupported selectors.
+
+Settings → Core Options provides backup and restore. Back up the entire `/config` directory to retain all preferences. `/config/config.json` stores application settings, `inputs.json` tracks factory/original/current/last-applied names and per-input enable state, and `mappings.json` stores the customizable mappings; `auth.json` stores credentials, `profile.json` stores the profile picture and `wireless.json` stores shared display preferences. Authentication, profile and wireless preferences are separate from receiver configuration exports. The app currently supports the TX-RZ50's known renameable input codes; the WebUI does not attempt to write unsupported selectors.
 
 ## Behavior and limitations
+
 
 OCD maintains a persistent eISCP connection and waits for receiver-pushed status changes instead of periodic polling. It evaluates relevant updates immediately, without a configurable settling delay, and sends bounded status queries at startup, after relevant events, for explicit actions and to finish settling or preview cleanup. Pause closes the receiver connection and cancels queued commands. Resume reconnects and obtains fresh status before evaluating automatic naming. Neither changes the naming switch. Receiver controls and manual tests require monitoring, but work with naming off. On upgrade or import, an older paused configuration becomes monitoring on, naming off. Choose Listening mode or Audio codec under **Dynamic Input Naming Mode**. Both timed display options are off by default and mutually exclusive:
 
@@ -90,7 +115,9 @@ OCD maintains a persistent eISCP connection and waits for receiver-pushed status
 - **Show Listening Mode Name briefly / Show Audio Codec Name briefly:** show the selected audio alias when it changes or when a supported input becomes active, then restore its saved original input name after the configured duration. Repeated receiver updates with the same alias do not re-trigger the display. A new alias during the hold starts a new timer. Menu protection, standby or Pause can defer restoration until a safe receiver reading; an inactive temporary name is restored when a supported active input permits safe writes.
 - **Neither selected:** immediately display the selected audio alias continuously, as before.
 
-Each duration defaults to one second and accepts 1–300 whole seconds. These options do not detect silent HDMI audio and can require two name writes per transition. If firmware does not push codec or display changes, OCD may not detect those changes; after closing a menu, Pause then Resume to request a fresh check. Automatic writes are evaluated on the first normal pushed display state, without a second cached-state pass. The receiver input/audio/display are rechecked live immediately before writing. Manual tests and restoration retain the two-reading safeguard. Unrecognized audio does not start a new alias display; an outstanding brief-display timer may still restore the saved original name. In continuous mode it leaves the name unchanged; the former automatic no-audio restoration setting has been removed and its value is not carried over. Manual Restore remains available. Names accept printable Unicode text up to 10 UTF-8 bytes for compatibility with existing saved names; the TX-RZ50 shows only nine name bytes before clipping alongside volume. The mapping editor displays a nine-byte limit, excludes trailing spaces from the count, and flags existing aliases longer than nine without truncating them. The ten-byte storage limit remains for compatibility with existing aliases and input restoration. All name writes are unpadded; original-name restoration and manual tests also send only the name itself. Unpadded writes require hardware verification. Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. HDMI overlay and long-term nonvolatile memory write behavior have not been verified; frequent source/mode changes can produce more configuration writes.
+Each duration defaults to one second and accepts 1–300 whole seconds. These options do not detect silent HDMI audio and can require two name writes per transition. If firmware does not push codec or display changes, OCD may not detect those changes; after closing a menu, Pause then Resume to request a fresh check. Automatic writes are evaluated on the first normal pushed display state, without a second cached-state pass. The receiver input/audio/display are rechecked live immediately before writing. Manual tests and restoration retain the two-reading safeguard. Unrecognized audio does not start a new alias display; an outstanding brief-display timer may still restore the saved original name. In continuous mode it leaves the name unchanged; the former automatic no-audio restoration setting has been removed and its value is not carried over. Manual Restore remains available. Automatic aliases use up to nine printable ASCII bytes. Full source and factory labels can be longer on wireless; only the receiver alias is shortened. Non-ASCII aliases are skipped for automatic writes, except supported double-D spellings converted to DD. Manual names and legacy entries can use up to 10 printable UTF-8 bytes. The mapping editor displays a nine-byte limit, excludes trailing spaces from the count, and flags existing aliases longer than nine without truncating them. The ten-byte storage limit remains for compatibility with existing aliases and input restoration. All name writes are unpadded; original-name restoration and manual tests also send only the name itself.  Menu protection recognizes the expected truncated normal display and suspends on other display text. Pure Audio turns off the display, and the app will not override that. Frequent source/mode changes can produce more configuration writes.
+
+Other receiver models, HDMI overlays and long-term effects of repeated configuration writes remain unverified. Not all hardware indicators are exposed over eISCP; some are inferred from reported status.
 
 The RZ50 commands used for BD/DVD are `sNMCQSTNSLBD ` and `sNMCSLBD NMAtmos` (no trailing padding). Writes are verified by reading the saved name back. Multiple concurrent controllers or connections from the same source IP may interfere; deploy on a different LAN host if a Home Assistant integration competes for receiver connections.
 
