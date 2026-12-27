@@ -68,13 +68,17 @@
 @media(prefers-reduced-motion:reduce){.rz50 .lamp.blink{animation:none}}
 @media(max-width:650px){.top .controls{justify-content:flex-start}}
 .receiver-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.14fr);gap:clamp(12px,4vw,32px);align-items:start;margin-top:20px;container-type:inline-size}
-.receiver-selectors{display:grid;gap:19px;min-width:0}
+.receiver-selectors{display:grid;grid-template-columns:minmax(0,1fr);gap:19px;min-width:0}
+.receiver-controls .remote,.receiver-selectors .wireless-wrap,.receiver-selectors .wireless-wrap label{min-width:0}
+.receiver-selectors .wireless-wrap label{overflow-wrap:anywhere}
+.receiver-selectors .wireless-wrap input{flex:none}
+.receiver-selectors .field>.row{min-width:0;max-width:100%}
 .receiver-selectors .field{min-width:0;margin:0}
 .receiver-selectors .wireless-wrap{display:flex;align-items:center;gap:6px}
 .receiver-selectors .wireless-wrap label{font-size:13px;color:var(--muted)}
-.receiver-selectors .inactive-brightness{width:0}
+.receiver-selectors .inactive-brightness{width:0;flex:1 1 0;min-width:0}
 .receiver-selectors .row{margin:0;flex-wrap:nowrap}
-.receiver-selectors .help-label{flex-wrap:wrap}
+.receiver-selectors .help-label{flex-wrap:wrap;max-width:100%;overflow-wrap:anywhere}
 .receiver-selectors select{min-height:42px;text-overflow:ellipsis}
 .receiver-controls button:disabled,.receiver-controls select:disabled{opacity:.5;cursor:not-allowed}
 .remote-keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}

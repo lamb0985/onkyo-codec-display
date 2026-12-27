@@ -67,6 +67,7 @@ frame.onload=async()=>{
    const display=box("#front-panel"),input=box("#receiver-input"),mode=box("#receiver-mode"),brightnessBox=box("#dashboard-brightness"),keys=box(".remote-keys");
    check(display.bottom<=keys.top && input.bottom<mode.top && mode.bottom<brightnessBox.top,"Stack at "+width);
    check(input.right<=keys.left && keys.right<=display.right,"Remote placement at "+width);
+   check(brightnessBox.width>0&&brightnessBox.right<=keys.left&&box("#dashboard-show-empty").right<=keys.left,"Display controls at "+width);
    check(d.querySelector(".remote").scrollWidth<=d.querySelector(".remote").clientWidth,"Remote overflow at "+width);
    const cells=[...d.querySelectorAll(".remote-keys>*")];
    check(cells.length===21,"Incorrect key count");
