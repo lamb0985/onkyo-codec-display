@@ -65,14 +65,6 @@ function cellFont(ctx,font,pitch,dy){
  };
 }
 
-// Two cell advances, with the same outer margins as two adjacent letters.
-// Match the panel's double-D proportions without relying on a system glyph.
-function drawDolbyPair(ctx,x,y,pitch,dy=pitch,lean=0,dx=11*pitch/12){
- dolbyPixels((col,row)=>{
-  ctx.fillRect(x+(col+.06)*dx+(3-row)*lean,y+(row+.06)*dy,.88*dx,.88*dy);
- });
-}
-
 function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",native=false,fixed=false,receiverStyle=false,show_empty=false,inactive_brightness=0,text_color="#a4edb3"}={}){
  const width=canvas.clientWidth,h=canvas.clientHeight;
  if(!width||!h)return;
@@ -89,88 +81,54 @@ function drawVfd(canvas,label,volume,portrait,{font="matrix",wrap=true,unit="",n
  const scale=Math.min(w/(31*count),h/(46*rows.length));
  const advance=31*scale,pitch=advance/7,dy=46*scale/8;
  const plain=Object.hasOwn(wirelessFonts,font)&&!["matrix","round","block"].includes(font);
- const letter=plain?cellFont(ctx,font,pitch,show_empty?dy*7/8:dy):null;
- const onkyo=receiverStyle&&(font==="matrix"||(!fixed&&font==="round"));
- const lean=onkyo||show_empty?dy*Math.tan(7*Math.PI/180):0;
- const opacity=Math.max(0,Math.min(100,inactive_brightness))/300;
+ const letter=plain?cellFont(ctx,font,pitch,dy*7/8):null;
+ const lean=dy*Math.tan(7*Math.PI/180);
+ const opacity=show_empty?Math.max(0,Math.min(100,inactive_brightness))/300:0;
+ const size=font==="block" ? .93 : .88;
+ const left=(w-count*advance)/2;
  rows.forEach((line,row)=>{
   const chars=Array.from(line);
-  const suffix=unit&&row===rows.length-1;
-  const x0=(w-chars.length*advance)/2+pitch;
-  if(show_empty){
-   const left=(w-count*advance)/2,top=(h-rows.length*46*scale)/2+row*46*scale;
-   const start=Math.floor((count-chars.length)/2);
-   for(let i=0;i<count;i++){
-    const c=chars[i-start]||" ",x=left+i*advance+pitch,y=top+dy/2;
-    const first=c==="\x12"&&chars[i-start+1]==="\x13";
-    const second=c==="\x13"&&chars[i-start-1]==="\x12";
-    const pattern=first?dolbyCells[0]:second?dolbyCells[1]:onkyo&&c==="0"?"3e4141413e":vfdFont[c];
-    if(c!==" "&&!first&&!second&&(plain||!pattern)){
-     // Fit the ink in a slanted cell, including fallback fonts and overhangs.
+  const top=(h-rows.length*46*scale)/2+row*46*scale;
+  const y=top+.4*dy;
+  // Only unlit pixels depend on the placeholder setting.
+  const start=Math.floor((count-chars.length)/2);
+  for(let i=0;i<count;i++){
+   const index=i-start,c=chars[index]||" ",x=left+i*advance+pitch;
+   const first=c==="\x12"&&chars[index+1]==="\x13";
+   const second=c==="\x13"&&chars[index-1]==="\x12";
+   const pattern=first?dolbyCells[0]:second?dolbyCells[1]:receiverStyle&&c==="0"?"3e4141413e":vfdFont[c];
+   if(c!==" "&&!first&&!second&&(plain||!pattern)){
+    if(ctx.transform){
      ctx.save();
      ctx.transform(1,0,-lean/dy,1,x+3.5*lean,y);
      ctx.beginPath();ctx.rect(0,0,5*pitch,7*dy);ctx.clip();
-     if(plain)letter(c,0,0);
-     else{
-      ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
-      ctx.fillText(c,2.5*pitch,3.5*dy,5*pitch);
-     }
-     ctx.restore();
-     continue;
     }
-    const shift=pattern?.match(/../g).some(col=>parseInt(col,16)&128)?1:0;
-    for(let col=0;col<5;col++){
-     const mask=pattern?parseInt(pattern.slice(col*2,col*2+2),16)>>shift:0;
-     for(let bit=0;bit<7;bit++){
-      const lit=!!(mask&(1<<bit));
-      if(!lit&&!opacity)continue;
-      ctx.globalAlpha=lit?1:opacity;
-      const cx=x+(col+.5)*pitch+(3-bit)*lean,cy=y+(bit+.5)*dy;
-      if(font==="round"){
-       ctx.beginPath();ctx.arc(cx,cy,pitch*.42,0,Math.PI*2);ctx.fill();
-      }else{
-       const size=font==="block" ? .93 : .80;
-       ctx.fillRect(cx-size*pitch/2,cy-size*dy/2,size*pitch,size*dy);
-      }
-     }
+    if(plain)letter(c,ctx.transform?0:x,ctx.transform?0:y);
+    else{
+     ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+     ctx.fillText(c,2.5*pitch,3.5*dy,5*pitch);
     }
-    ctx.globalAlpha=1;
+    if(ctx.transform)ctx.restore();
+    continue;
    }
-   if(suffix)drawUnit(ctx,left+431*scale,top+41*scale,5*scale);
-   return;
-  }
-  const descender=!plain&&chars.some(c=>vfdFont[c]?.match(/../g).some(col=>parseInt(col,16)&128));
-  const y0=(h-rows.length*46*scale)/2+row*46*scale+dy*(descender ? .04 : .4);
-  chars.forEach((c,i)=>{
-   const pattern=onkyo&&c==="0"?"3e4141413e":vfdFont[c],x=x0+i*advance;
-   if(c==="\x12"&&chars[i+1]==="\x13"){
-    drawDolbyPair(ctx,x,y0,pitch,dy,lean,pitch);
-    return;
-   }
-   if(c==="\x13"&&chars[i-1]==="\x12")return;
-   if(c===" ")return;
-   if(plain){letter(c,x,y0);return}
-   if(!pattern){
-    // Keep user-defined non-ASCII input glyphs readable instead of replacing them.
-    ctx.font=(pitch*6)+"px monospace";ctx.textAlign="center";ctx.textBaseline="middle";
-    ctx.fillText(c,x+pitch*2.5,y0+dy*3.5,5*pitch);
-    return;
-   }
+   if(c===" "&&!opacity)continue;
+   const shift=pattern?.match(/../g).some(col=>parseInt(col,16)&128)?1:0;
    for(let col=0;col<5;col++){
-    const mask=parseInt(pattern.slice(col*2,col*2+2),16);
-    for(let bit=0;bit<8;bit++)if(mask&(1<<bit)){
-     if(onkyo){
-      ctx.fillRect(x+(col+.06)*pitch+(3-bit)*lean,y0+(bit+.06)*dy,pitch*.88,dy*.88);
-     }else if(font==="round"){
-      ctx.beginPath();
-      ctx.arc(x+(col+.5)*pitch,y0+(bit+.5)*dy,pitch*.425,0,Math.PI*2);
-      ctx.fill();
-     }else if(font==="block"){
-      ctx.fillRect(x+col*pitch,y0+bit*dy,pitch,dy);
-     }else ctx.fillRect(x+(col+.095)*pitch,y0+(bit+.095)*dy,pitch*.81,dy*.81);
+    const mask=pattern?parseInt(pattern.slice(col*2,col*2+2),16)>>shift:0;
+    for(let bit=0;bit<7;bit++){
+     const lit=!!(mask&(1<<bit));
+     if(!lit&&!opacity)continue;
+     ctx.globalAlpha=lit?1:opacity;
+     const cx=x+(col+.5)*pitch+(3-bit)*lean,cy=y+(bit+.5)*dy;
+     if(font==="round"){
+      ctx.beginPath();ctx.arc(cx,cy,pitch*.425,0,Math.PI*2);ctx.fill();
+     }else{
+      ctx.fillRect(cx-size*pitch/2,cy-size*dy/2,size*pitch,size*dy);
+     }
     }
    }
-  });
-  if(suffix)drawUnit(ctx,(w+chars.length*advance)/2-pitch*.45,y0+6.35*dy,pitch*.95);
+   ctx.globalAlpha=1;
+  }
+  if(unit&&row===rows.length-1)drawUnit(ctx,left+431*scale,top+41*scale,5*scale);
  });
 }
