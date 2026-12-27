@@ -11,6 +11,14 @@ assert.equal(wirelessDefaults.mode,"mirror");
 assert.equal(wirelessDefaults.font,"matrix");
 assert.equal(Object.keys(wirelessFonts).length,25);
 assert.equal(wirelessDefaults.inactive_brightness,0);
+const dimmerSettings={...wirelessDefaults,dimmer_integration:true};
+assert.equal(wirelessOpacity({wireless:wirelessDefaults,dimmer:"02"}),1);
+assert.equal(wirelessOpacity({wireless:dimmerSettings}),1);
+assert.equal(wirelessOpacity({wireless:dimmerSettings,dimmer:"00"}),1);
+assert.equal(wirelessOpacity({wireless:dimmerSettings,dimmer:"01"}),0.5);
+assert.equal(wirelessOpacity({wireless:dimmerSettings,dimmer:"02"}),0);
+assert.equal(wirelessOpacity({wireless:{...dimmerSettings,dim00:15},dimmer:"00"}),0.85);
+assert.equal(wirelessOpacity({wireless:{...dimmerSettings,dim02:0},dimmer:"02"}),1);
 assert.equal(Object.keys(dashboardFonts).length,5);
 assert.equal(wirelessDefaults.wrap,true);
 for(const portrait of [false,true]){

@@ -4,7 +4,7 @@
 
 OCD mirrors your Onkyo receiver’s front panel in a browser. Use a phone, tablet or monitor as a [wireless display](docs/REFERENCE.md#wireless-display-behavior), or let OCD show the current codec or listening mode on the receiver itself by renaming the active input over eISCP.
 
-**[Preview 0.2.42](CHANGELOG.md)** · Input renaming verified on the TX-RZ50. Other models are unconfirmed. Independent project, not affiliated with Onkyo.
+**[Preview 0.2.43](CHANGELOG.md)** · Input renaming verified on the TX-RZ50. Other models are unconfirmed. Independent project, not affiliated with Onkyo.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ OCD mirrors your Onkyo receiver’s front panel in a browser. Use a phone, table
 ## Using OCD
 
 - **Dashboard:** See the receiver readout, audio format, listening mode and output channels. Control the main zone, including power, input, volume and listening mode. **Pause** stops receiver monitoring and controls. **Resume** reconnects. Neither changes the naming setting.
-- **Wireless Display:** Open `/display` and choose **Mirror receiver display**, **Full listening mode**, **Full audio codec** or **INFO – Input format**. Mirror follows the receiver’s volume line regardless of the hide-volume setting.
+- **Wireless Display:** Open `/display` and choose **Mirror receiver display**, **Full listening mode**, **Full audio codec** or **INFO – Input format**. Mirror follows the receiver’s volume line regardless of the hide-volume setting. Optional **Dimmer integration** follows the receiver’s DIMMER button.
 - **Both displays:** **Show empty characters** adds dim dots without resizing or moving lit text. **Inactive icon brightness** controls those dots and inactive indicators. At zero, both are hidden.
 - **Input Management and Audio Mappings:** Test or restore input names and customize [codec and listening-mode labels](docs/AUDIO_MAPPINGS.md). Each reset affects only the active tab. Automatic receiver aliases use up to nine printable ASCII bytes.
 - **Live Logs:** Filter, copy or download logs and capture incoming FLD frames without sending commands.

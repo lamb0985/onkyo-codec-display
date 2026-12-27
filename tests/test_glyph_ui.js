@@ -137,6 +137,14 @@ assert(source.includes('name="display_type_seconds"'));
 assert(source.includes('https://github.com/lamb0985/onkyo-codec-display'));
 assert(fs.readFileSync("web/index.html","utf8").includes('https://github.com/lamb0985/onkyo-codec-display'));
 console.log("PASS: exclusive display timing options and GitHub links");
+vm.runInContext(`
+const dimmerMarkup=dimmerControls();
+assert(dimmerMarkup.includes("Dimmer integration"));
+for(const [key,name] of [["dim00","Bright"],["dim01","Dim"],["dim02","Dark"]]){
+ assert(dimmerMarkup.includes('for="wireless-'+key+'">'+name+'</label>'));
+ assert(dimmerMarkup.includes('id="wireless-'+key+'" type="range" min="0" max="100" step="1"'));
+}
+`,context);
 
 const inputView=source.slice(source.indexOf('if(page==="inputs")'),source.indexOf('if(page==="mappings")'));
 for(const view of [inputView,mappingView]){

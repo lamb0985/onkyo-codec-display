@@ -1,4 +1,5 @@
 const $=s=>document.querySelector(s);let state=null,page="dashboard",mapping="listening_modes",filter="";
+const dimmerLevels=[["dim00","Bright"],["dim01","Dim"],["dim02","Dark"]];
 const drafts={listening_modes:new Map(),audio_codecs:new Map()};
 const countLabel=v=>new TextEncoder().encode(String(v).trimEnd()).length;
 const mappingLimit=()=>Math.min(9,state.settings.name_limit);
@@ -178,6 +179,14 @@ function dashboardFont(){
 function fontOptions(dashboard=false){
  return Object.entries(dashboard?dashboardFonts:wirelessFonts).map(([id,name])=>'<option value="'+id+'">'+(dashboard&&id==="round"?"Round dots":name)+'</option>').join("");
 }
+function dimmerControls(){
+ return '<div class="wireless-wrap"><label for="wireless-dimmer"><input id="wireless-dimmer" type="checkbox"> Dimmer integration</label>'+
+  help("Dimmer integration","Follow the receiver’s DIMMER button on all wireless displays. 0% leaves the display unchanged. 100% makes it black until the level changes.")+'</div>'+
+  '<div id="wireless-dimmer-levels" hidden>'+dimmerLevels.map(([key,label])=>
+   '<div class="row"><label for="wireless-'+key+'">'+label+'</label>'+
+   '<input class="inactive-brightness" id="wireless-'+key+'" type="range" min="0" max="100" step="1">'+
+   '<output class="inactive-brightness-value" id="wireless-'+key+'-value" for="wireless-'+key+'"></output></div>').join("")+'</div>';
+}
 function updateWireless(){
  if(wirelessPending||!$("#wireless-mode"))return;
  const appearance={...wirelessDefaults,...state.wireless};
@@ -185,6 +194,13 @@ function updateWireless(){
  if($("#wireless-text-color").value!==text_color)$("#wireless-text-color").value=text_color;
  if($("#wireless-indicator-color").value!==indicator_color)$("#wireless-indicator-color").value=indicator_color;
  syncInactive("wireless",appearance);
+ $("#wireless-dimmer").checked=appearance.dimmer_integration;
+ $("#wireless-dimmer-levels").hidden=!appearance.dimmer_integration;
+ for(const [key] of dimmerLevels){
+  const slider=$("#wireless-"+key);
+  if(!slider.matches(":active"))slider.value=appearance[key];
+  $("#wireless-"+key+"-value").textContent=slider.value+"%";
+ }
  $("#wireless-hide-volume").disabled=mode==="mirror";
  const choice=$("#wireless-mode"),type=$("#wireless-font"),wordWrap=$("#wireless-wrap");
  if(choice.value!==mode)choice.value=mode;
@@ -289,7 +305,7 @@ if(page==="wireless"){
  '<label for="wireless-text-color">'+fieldHelp("Text color","Main readout, Dolby glyph and dB label.")+'</label><input type="color" id="wireless-text-color">'+
  '<label for="wireless-indicator-color">'+fieldHelp("Indicator color","Speakers, arrows and non-red icons. Red indicators stay red.")+'</label><input type="color" id="wireless-indicator-color">'+
  '<button id="wireless-reset-colors">Reset colors</button></div>'+
- inactiveControls("wireless")+
+ inactiveControls("wireless")+dimmerControls()+
  '<div class="wireless-wrap"><label for="wireless-wrap"><input type="checkbox" id="wireless-wrap"> Word wrap</label>'+
  help("Word wrap","Split long names across lines. Native display lines stay on one row.")+'</div>'+
  '<div class="wireless-wrap"><label for="wireless-hide-volume"><input type="checkbox" id="wireless-hide-volume"> Hide volume unless volume is changed</label>'+
@@ -299,6 +315,15 @@ if(page==="wireless"){
  '<a class="wireless-launch" id="wireless-launch" href="/display">Open full screen</a>'+
  '<p class="muted">Tap the display to enter or exit full screen. Use Back to return here.</p></div>';
  bindInactive("wireless");
+ $("#wireless-dimmer").onchange=ev=>{
+  $("#wireless-dimmer-levels").hidden=!ev.target.checked;
+  saveWireless({dimmer_integration:ev.target.checked});
+ };
+ for(const [key] of dimmerLevels){
+  const slider=$("#wireless-"+key);
+  slider.oninput=()=>{$("#wireless-"+key+"-value").textContent=slider.value+"%"};
+  slider.onchange=()=>saveWireless({[key]:slider.valueAsNumber});
+ }
  $("#wireless-mode").onchange=ev=>saveWireless({mode:ev.target.value});
  $("#wireless-text-color").onchange=ev=>saveWireless({text_color:ev.target.value});
  $("#wireless-indicator-color").onchange=ev=>saveWireless({indicator_color:ev.target.value});

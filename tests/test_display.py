@@ -15,6 +15,21 @@ class WirelessDisplayTest(unittest.TestCase):
         self.manager.handle_push(message,1,self.store.settings,self.store.inputs)
         return self.manager.display_snapshot()
 
+    def test_dimmer_settings_and_receiver_reports(self):
+        self.assertFalse(self.store.wireless["dimmer_integration"])
+        for key in ("dim00","dim01","dim02"):
+            for value in (-1,101,True,0.5,"50"):
+                with self.assertRaises(ValueError): self.manager.update_wireless({key:value})
+        with self.assertRaises(ValueError): self.manager.update_wireless({"dimmer_integration":1})
+        settings=self.manager.update_wireless({"dimmer_integration":True,"dim00":5,"dim01":42,"dim02":100})
+        self.assertEqual(Store(self.store.directory).wireless,settings)
+        self.push("PWR01")
+        self.assertEqual(self.push("DIM01")["dimmer"],"01")
+        self.assertEqual(self.push("DIMN/A")["dimmer"],"01")
+        self.assertEqual(self.push("DIM03")["dimmer"],"01")
+        self.push("PWR00")
+        self.assertNotIn("dimmer",self.push("PWR01"))
+
     def test_lamps_follow_reported_audio_not_wireless_label_or_input_channels(self):
         self.push("PWR01"); self.push("SLI10")
         speakers={"HL","HR","FL","FR","SL","SR","C","SW"}

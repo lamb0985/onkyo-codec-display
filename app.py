@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.42"
+VERSION = "0.2.43"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -422,12 +422,14 @@ def auto_standby_report(root):
 
 # Optional eISCP reports: never turn a selector, local keypress or input
 # channel count into a speaker or connection report.
-PANEL_REPORTS = ("ZPW","PW3","SLP","SPL","NLT","NDS")
+PANEL_REPORTS = ("ZPW","PW3","SLP","SPL","NLT","NDS","DIM")
 
 def panel_report(status,code,value):
     value=value.upper()
     if code in ("ZPW","PW3"):
         status[code]={"01":True,"00":False}.get(value)
+    elif code=="DIM":
+        if value in ("00","01","02"): status["dimmer"]=value
     elif code=="SLP":
         status["sleep"]=bool(re.fullmatch(r"[0-9A-F]{2}",value) and 1<=int(value,16)<=90)
     elif code=="SPL":
@@ -526,13 +528,18 @@ def panel_indicators(status,standby_fallback=False):
 
 WIRELESS_FONT_FILES=["roboto","open-sans","lato","montserrat","poppins","inter","oswald","bebas-neue","orbitron","rajdhani","audiowide","exo-2","share-tech-mono","space-mono","ubuntu-mono","ibm-plex-mono","roboto-mono","vt323","press-start-2p","fira-code"]
 WIRELESS_FONTS=("matrix","round","block","mono","sans",*WIRELESS_FONT_FILES)
-WIRELESS_DEFAULTS={"show_empty":False,"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
+DIMMER_DEFAULTS={"dim00":0,"dim01":50,"dim02":100}
+WIRELESS_DEFAULTS={"dimmer_integration":False,**DIMMER_DEFAULTS,"show_empty":False,"inactive_brightness":0,"mode":"mirror","font":"matrix","wrap":True,"hide_volume":False,"text_color":"#a4edb3","indicator_color":"#a4edb3","revision":0,"updated_at_ms":0}
 
 def wireless_settings(changes,existing):
     """Merge one client edit. Only the server assigns its order and timestamp."""
-    if not isinstance(changes,dict) or not changes or changes.keys()-{"show_empty","inactive_brightness","mode","font","wrap","hide_volume","text_color","indicator_color"}:
+    if not isinstance(changes,dict) or not changes or changes.keys()-(WIRELESS_DEFAULTS.keys()-{"revision","updated_at_ms"}):
         raise ValueError("Invalid wireless setting")
     result={**WIRELESS_DEFAULTS,**existing,**changes}
+    if type(result["dimmer_integration"]) is not bool: raise ValueError("Invalid dimmer integration setting")
+    for key in DIMMER_DEFAULTS:
+        if type(result[key]) is not int or not 0<=result[key]<=100:
+            raise ValueError("Dimming must be a whole percentage from 0 to 100")
     if type(result["show_empty"]) is not bool: raise ValueError("Invalid empty character setting")
     if type(result["inactive_brightness"]) is not int or not 0<=result["inactive_brightness"]<=100:
         raise ValueError("Inactive icon brightness must be 0–100")
@@ -568,6 +575,9 @@ class Store:
         self.auth = validate_auth(self.load("auth.json", DEFAULT_AUTH),DEFAULT_AUTH)
         self.save("auth.json",self.auth)
         self.wireless={**WIRELESS_DEFAULTS,**self.load("wireless.json",{})}
+        if type(self.wireless["dimmer_integration"]) is not bool: self.wireless["dimmer_integration"]=False
+        for key,default in DIMMER_DEFAULTS.items():
+            if type(self.wireless[key]) is not int or not 0<=self.wireless[key]<=100: self.wireless[key]=default
         self.wireless.pop("enabled",None)  # obsolete; never change manual Pause
         if self.wireless["font"] not in WIRELESS_FONTS: self.wireless["font"]="matrix"
         if type(self.wireless["show_empty"]) is not bool: self.wireless["show_empty"]=False
@@ -887,10 +897,12 @@ class Manager:
         self.wireless_audio_due=None; self.wireless_audio_retries=0; self.mode_readback=False
         self.state_condition=threading.Condition(); self.state_revision=0
         self.capture_until=0
+        self.dimmer_queried=False
         self.reconnect_display=None
         self.pure_until=None; self.pure_message=""; self.pure_raw=""
     def reset_panel_reports(self):
-        for key in ("ZPW","PW3","sleep","speaker_route","network_link","usb_ports","net_title","video_input"):
+        self.dimmer_queried=False
+        for key in ("dimmer","ZPW","PW3","sleep","speaker_route","network_link","usb_ports","net_title","video_input"):
             self.status.pop(key,None)
 
     def state_changed(self):
@@ -1397,7 +1409,7 @@ class Manager:
     def capture_frame(self,message):
         # Observe incoming frames before duplicate suppression, including replies.
         # No socket operations, disk writes or credentials in this diagnostic.
-        if not self.capture_until or message[:3] not in ("FLD","IFA","LMD","MVL"): return
+        if not self.capture_until or message[:3] not in ("FLD","IFA","LMD","MVL","DIM"): return
         with self.loglock:
             if time.monotonic()>=self.capture_until: return
             line=message[:260]
@@ -1957,6 +1969,11 @@ class Manager:
                     # Establish a baseline so the first volume adjustment also triggers.
                     if "MVL" not in transport.values: transport.transmit("MVLQSTN")
                     self.network_queried=True
+                # Read once on enable or wake. The remote pushes subsequent DIM changes.
+                if (self.network_queried and not self.dimmer_queried and self.store.wireless["dimmer_integration"]
+                    and not self.power_off and not self.menu_busy and not manual and not transport.events):
+                    if "dimmer" not in self.status: transport.transmit("DIMQSTN")
+                    self.dimmer_queried=True
                 if self.event_due is not None and now>=self.event_due and not self.menu_busy and self.overlay_due is None and not self.power_off and self.event_budget>0:
                     self.event_due=None; self.event_budget-=1
                     self.poll(transport)
@@ -2058,6 +2075,7 @@ class Manager:
         if power!="on": return result
         result["version"]=VERSION
         result["wireless"]=wireless
+        if "dimmer" in status: result["dimmer"]=status["dimmer"]
         result.update(pure_audio=status["pure_audio"],blackout=status["blackout"])
         if wireless.get("hide_volume") and wireless.get("mode") in ("listening","codec","info"):
             remaining=max(0,round((status.get("volume_until",0)-time.monotonic())*1000))

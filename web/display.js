@@ -109,6 +109,11 @@ function loadDisplayFont(id,refresh){
  }).catch(()=>{loadedFonts.delete(id)});
 }
 
+function wirelessOpacity({wireless,dimmer}){
+ if(!wireless?.dimmer_integration||!["00","01","02"].includes(dimmer))return 1;
+ return (100-wireless["dim"+dimmer])/100;
+}
+
 function startDisplay(){
  let appearance=wirelessDefaults;
  const panel=document.getElementById("wireless-panel");
@@ -163,7 +168,13 @@ function startDisplay(){
   }
   draw();
  }));
- const receive=status=>{if(currentVersion(status.version))render(status)};
+ const receive=status=>{
+  if(!currentVersion(status.version))return;
+  // Apply before any redraw shortcut, including while the splash is running.
+  // Opacity leaves the receiver stream and touch handling active at 100% dimming.
+  panel.style.opacity=splash.style.opacity=wirelessOpacity(status);
+  render(status);
+ };
  const offline=()=>receive({power:"unknown"});
  function signIn(){
   stream?.close();offline();

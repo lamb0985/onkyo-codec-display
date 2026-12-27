@@ -67,6 +67,7 @@ class MockAVR:
                         elif cmd=="SLIQSTN": response="SLI"+self.active
                         elif cmd in ("SLI10","SLI2B","SLI01"):
                             self.active=cmd[3:]; response=cmd
+                        elif cmd=="DIMQSTN": response="DIM02"
                         elif cmd=="IFAQSTN": response=self.audio
                         elif cmd in ("LMD00","LMD01","LMD80","LMD82"):
                             if self.mode_accept:
@@ -206,6 +207,26 @@ class TestPush(unittest.TestCase):
                 self.assertEqual(avr.name,"Surround")
             finally:
                 stop.set(); worker.join(3); avr.close()
+
+    def test_wireless_dimmer_uses_one_initial_read_then_pushes(self):
+        with TemporaryDirectory() as td:
+            avr=MockAVR()
+            s=Store(Path(td));s.settings.update(host="127.0.0.1",port=avr.port,dynamic_naming=False)
+            m=Manager(s);stop=threading.Event()
+            worker=threading.Thread(target=m.run,args=(stop,),daemon=True);worker.start()
+            try:
+                self.assertTrue(wait_for(lambda:m.status["operation"]=="monitoring"))
+                self.assertNotIn("DIMQSTN",avr.commands)
+                m.update_wireless({"dimmer_integration":True})
+                self.assertTrue(wait_for(lambda:m.display_snapshot().get("dimmer")=="02"))
+                for code in ("00","01","02","00"):
+                    avr.push("DIM"+code)
+                    self.assertTrue(wait_for(lambda:m.display_snapshot().get("dimmer")==code))
+                self.assertEqual([cmd for cmd in avr.commands if cmd.startswith("DIM")],["DIMQSTN"])
+                self.assertEqual(avr.connections,1)
+                self.assertFalse(any(cmd.startswith("sNMCSL") for cmd in avr.commands))
+            finally:
+                stop.set();worker.join(2);avr.close()
 
     def test_audio_poll_without_push_keeps_last_format_until_pcm(self):
         with TemporaryDirectory() as td:
