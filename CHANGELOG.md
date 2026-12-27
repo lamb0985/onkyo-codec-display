@@ -1,6 +1,6 @@
 # Changelog
 
-- 0.2.41: keep lit text, Dolby cells and dB stationary when toggling empty characters. Restore the original Dot matrix pixel size.
+- 0.2.41: **Show empty characters** now changes only the dim dots on the dashboard and wireless display. Lit text, the two-cell Dolby glyph and dB stay in place. Dot matrix uses its original pixel size again. Short labels align to whole cells in both states. Fixed lowercase j and adjusted font sizing to fit visible letters within seven rows.
 
 - 0.2.40: add empty character cells and inactive brightness controls to Dashboard and Wireless Display. Keep text inside the cells across fonts. Remove the separate dashboard volume meter and empty-panel dash; retain the receiver readout and volume keys.
 
