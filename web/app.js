@@ -99,14 +99,18 @@ function inactiveControls(scope){
  return '<div class="field"><label for="'+id+'">'+fieldHelp("Inactive icon brightness","Adjust inactive icons and empty dots. Zero hides both.")+'</label>'+
   '<div class="row"><input type="range" class="inactive-brightness" id="'+id+'" min="0" max="100" step="1">'+
   '<output class="inactive-brightness-value" for="'+id+'" id="'+id+'-value"></output></div></div>'+
-  '<div class="wireless-wrap"><label for="'+empty+'"><input type="checkbox" id="'+empty+'"> Show empty characters</label>'+
+  '<div class="wireless-wrap"><label for="'+empty+'"><input type="checkbox" id="'+empty+'"> <span>Show empty characters<span id="'+empty+'-hint" hidden> · Raise brightness to see them</span></span></label>'+
   help("Show empty characters","Show the dim dot pattern in unused display positions.")+'</div>';
+}
+function showBrightnessHint(scope){
+ $("#"+scope+"-show-empty-hint").hidden=!$("#"+scope+"-show-empty").checked||$("#"+scope+"-brightness").value!=="0";
 }
 function syncInactive(scope,appearance){
  const slider=$("#"+scope+"-brightness");
  if(!slider.matches(":active"))slider.value=appearance.inactive_brightness;
  $("#"+scope+"-brightness-value").textContent=slider.value+"%";
  $("#"+scope+"-show-empty").checked=appearance.show_empty;
+ showBrightnessHint(scope);
 }
 function bindInactive(scope){
  const local=scope==="dashboard",slider=$("#"+scope+"-brightness");
@@ -118,10 +122,14 @@ function bindInactive(scope){
  }
  slider.oninput=()=>{
   $("#"+scope+"-brightness-value").textContent=slider.value+"%";
+  showBrightnessHint(scope);
   if(local)change({inactive_brightness:slider.valueAsNumber});
  };
  slider.onchange=()=>{if(!local)change({inactive_brightness:slider.valueAsNumber})};
- $("#"+scope+"-show-empty").onchange=ev=>change({show_empty:ev.target.checked});
+ $("#"+scope+"-show-empty").onchange=ev=>{
+  showBrightnessHint(scope);
+  change({show_empty:ev.target.checked});
+ };
  if(local)syncInactive(scope,dashboardDisplay);
 }
 function receiverControls(s,c){

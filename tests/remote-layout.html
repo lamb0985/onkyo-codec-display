@@ -86,6 +86,10 @@ frame.onload=async()=>{
   dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("input"));
   check(d.querySelector("#dashboard-brightness-value").textContent==="60%","Dashboard slider");
   check(Math.abs(Number(w.getComputedStyle(d.querySelector("#front-panel [data-indicator=SBR]")).opacity)-.6)<.001,"Dashboard dim icons");
+  dashSlider.value="0";dashSlider.dispatchEvent(new w.Event("input"));
+  check(!d.querySelector("#dashboard-show-empty-hint").hidden,"Zero brightness hint");
+  dashSlider.value="60";dashSlider.dispatchEvent(new w.Event("input"));
+  check(d.querySelector("#dashboard-show-empty-hint").hidden,"Positive brightness");
   dashToggle.click();
   check(!dashToggle.checked&&edits.length===0,"Dashboard controls stay local");
   check(d.querySelector(".mute").getAttribute("aria-pressed")==="true","Mute update");
