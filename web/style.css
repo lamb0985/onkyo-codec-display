@@ -154,7 +154,7 @@
 .rz-stage{position:relative;background:#0c0e13;border-radius:9px;border:1px solid #454855;z-index:1}
 .rz-receiver{position:relative;width:100%;aspect-ratio:2024/832;isolation:isolate}
 .rz-receiver>canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
-.rz-receiver [hidden],.rz-stage [hidden]{display:none}
+.rz-receiver [hidden],.rz-stage [hidden],#panel-actions .rz-pad[hidden]{display:none}
 .rz-receiver .glass{position:absolute;left:34.6344%;top:26.6827%;width:30.7312%;height:13.101%;background:linear-gradient(110deg,#171819,#181819 53%,#19191b);border-radius:2%;box-shadow:0 0 2px #151519}
 .rz-receiver .glass:after{content:"";position:absolute;inset:0;background:linear-gradient(172deg,#ffffff05,#ffffff00 40%);pointer-events:none}
 .rz-receiver .surface{position:absolute;inset:0;pointer-events:none}
@@ -191,7 +191,6 @@
 .rz-pad button:hover,.rz-pad button:focus-visible{background:#514267;outline:1px solid #bd93f9}
 .rz-pad button[aria-pressed=true]{color:#101016;background:#ffb86c}
 .rz-pad .step{font-size:1.5em;padding:0}
-.rz-pad .sel-label{color:#c4c4d2;font-size:.88em;font-weight:600;padding:0 .35em}
 .rz-pad{opacity:1;transition:opacity .16s ease-out;z-index:5}
 .rz-pad.fading{opacity:0;pointer-events:none!important}
 #volume-pad{left:87.697628%;top:67.788462%}
@@ -203,16 +202,15 @@
 #input-trigger:focus-visible{outline:1px solid #c8b7ef}
 #input-trigger:after{content:"";position:absolute;left:50%;bottom:5px;transform:translateX(-50%);border:4px solid transparent;border-bottom-color:#c9c2d9}
 #input-trigger[aria-expanded=true]:after{opacity:0}
-#input-pad,#mode-pad{display:block;padding:4px;transform:translateX(-50%);width:clamp(148px,13cqw,214px);max-width:95cqw;max-height:min(42vh,285px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:9px;white-space:normal}
+#input-pad{display:block;padding:4px;transform:translateX(-50%);width:clamp(148px,13cqw,214px);max-width:95cqw;max-height:min(42vh,285px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:9px;white-space:normal}
 #input-pad{left:87.697628%;bottom:87%;top:auto}
-#mode-pad{left:6.768775%;top:86.3%}
+#mode-pad{left:6.768775%;top:78.125%;gap:4px;padding:5px}
+#mode-pad button{min-width:0;padding:0 6px;font-size:clamp(11px,1.05cqw,14px)}
 .rz-pad .choice{overflow-wrap:anywhere;display:block;text-align:left;width:100%;padding:6px 9px;min-height:30px;font-size:13px;font-weight:500;background:none;border:0;border-radius:5px;color:#f1f0f9}
 .rz-pad .choice[aria-checked=true]{color:#e6d7ff;background:#503e70}
 .rz-pad .choice:hover,.rz-pad .choice:focus-visible{background:#63527f;outline:0}
 .rz-pad .choice[aria-checked=true]:after{content:"✓";float:right}
-#input-pad .sel-row{display:flex;gap:4px;align-items:center;justify-content:space-between;margin:1px 0 4px}
-#input-pad .sel-row button{min-height:28px;min-width:34px}
-@container (max-width:1120px){#mode-pad{left:max(6.768775%,79px)}}
+@container (max-width:1550px){#mode-pad{left:max(6.768775%,104px)}}
 @container (max-width:640px){
  #input-pad{left:min(87.697628%,calc(100% - 79px))}
  #volume-pad{left:min(87.697628%,calc(100% - 79px));gap:3px;padding:4px}

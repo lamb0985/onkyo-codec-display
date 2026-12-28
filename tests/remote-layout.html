@@ -50,12 +50,24 @@ frame.onload=async()=>{
   check(d.querySelectorAll("#input-bank [data-input]").length===12&&!d.querySelector(".input-frame"),"Input buttons only");
   check(w.getComputedStyle(d.querySelector("[data-input='10']")).borderRadius==="50%","Round input hit targets");
   check(d.querySelector("#input-bank").querySelector("[data-input='10']").getAttribute("aria-pressed")==="true","Active input");
+  const visiblePads=()=>[...d.querySelectorAll(".rz-pad")].filter(pad=>
+   w.getComputedStyle(pad).display!=="none"&&pad.getBoundingClientRect().height>0).map(pad=>pad.id).join(",");
+  check(visiblePads()==="","No visible menus on load");
   d.querySelector('[data-key="volume"]').click();
-  check(!d.querySelector("#volume-pad").hidden,"Volume dial");
+  check(visiblePads()==="volume-pad","Only volume visible");
   d.querySelector('[data-key="mode"]').click();
-  check(d.querySelector("#volume-pad").hidden&&d.querySelectorAll("#mode-pad .choice").length===2,"Source mode list");
+  const shortcuts=[...d.querySelectorAll("#mode-pad button")];
+  check(visiblePads()==="mode-pad"&&shortcuts.map(b=>b.textContent).join(",")==="Movie/TV,Music,Game","Listening shortcuts only");
+  for(const [index,key] of ["movie","music","game"].entries()){
+   shortcuts[index].click();
+   await new Promise(resolve=>setTimeout(resolve,0));
+   check(commands.length===1&&commands[0].action==="remote"&&commands[0].value===key,"Listening shortcut "+key);
+   commands.length=0;
+  }
   d.querySelector("#input-trigger").dispatchEvent(new w.PointerEvent("pointerenter",{pointerType:"mouse"}));
-  check(!d.querySelector("#input-pad").hidden&&d.querySelector("#input-choices .choice").textContent==="Volume","Input hover");
+  check(visiblePads()==="input-pad"&&d.querySelector("#input-choices .choice").textContent==="Volume"&&!d.querySelector("#input-pad [data-key]"),"Input list without SEL");
+  await new Promise(resolve=>setTimeout(resolve,2250));
+  check(visiblePads()==="","Idle menus must leave the layout after fade");
   d.querySelector('[data-key="dimmer"]').click();
   check(commands.length===1&&commands[0].value==="dimmer"&&edits.length===0,"Receiver dimmer only");
   // Finish the mocked DIM request before testing a second momentary key.
@@ -69,7 +81,9 @@ frame.onload=async()=>{
    check(Math.abs((dial.top+dial.bottom)/2-panel.top-1-(panel.height-2)*564/832)<1,"Volume height");
    check(d.querySelector("#front-panel .vfd").width>0,"Full readout");
   }
+  d.querySelector('[data-key="mode"]').click();
   view.click();
+  check(visiblePads()===""&&d.querySelector("#receiver-mode").options.length===3,"Zoom retains the listening-mode list");
   check(!d.querySelector("#receiver-control-panel").hidden&&!d.querySelector(".stats").hidden,"Zoom remote and stats");
   check(w.getComputedStyle(d.querySelector("#front-panel .rz50")).backgroundColor==="rgb(0, 0, 0)","Dashboard black");
   const dolby=d.querySelector("#front-panel [data-indicator=DOLBY]");

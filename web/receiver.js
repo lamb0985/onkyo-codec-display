@@ -8,8 +8,9 @@ function receiverFace(){
  <div id="volume-pad" class="rz-pad" hidden role="group" aria-label="Volume">
  <button class="step" data-key="volume-down" aria-label="Volume down">−</button><button data-key="mute" aria-pressed="false">MUTE</button><button class="step" data-key="volume-up" aria-label="Volume up">+</button></div>
  <div id="input-bank" role="group" aria-label="Main zone inputs"><button id="input-trigger" class="rz-hit" aria-expanded="false" aria-label="Choose input" aria-controls="input-pad" data-pad="input-pad"></button></div>
- <div id="input-pad" class="rz-pad" hidden role="group" aria-label="Input selection"><div class="sel-row"><button class="step" data-key="input-down" aria-label="Previous input">−</button><span class="sel-label">SEL</span><button class="step" data-key="input-up" aria-label="Next input">+</button></div><div id="input-choices" role="group" aria-label="Inputs"></div></div>
- <div id="mode-pad" class="rz-pad" hidden role="group" aria-label="Listening modes"></div>
+ <div id="input-pad" class="rz-pad" hidden role="group" aria-label="Input selection"><div id="input-choices" role="group" aria-label="Inputs"></div></div>
+ <div id="mode-pad" class="rz-pad" hidden role="group" aria-label="Listening modes">
+ <button data-key="movie">Movie/TV</button><button data-key="music">Music</button><button data-key="game">Game</button></div>
 </div>
 </div></div>`;
 }
@@ -76,7 +77,7 @@ function bindReceiverFace(){
   }
   const key=b.dataset.key;
   if(b.dataset.input||b.dataset.choice!==undefined){
-   const select=$("#receiver-"+(b.dataset.kind||"input")),value=b.dataset.input||b.dataset.choice;
+   const select=$("#receiver-input"),value=b.dataset.input||b.dataset.choice;
    if(!select.disabled&&Array.from(select.options).some(o=>o.value===value&&!o.disabled)){
     close();select.value=value;select.dispatchEvent(new Event("change"));
    }
@@ -116,7 +117,7 @@ function bindReceiverFace(){
 }
 
 function updateReceiverFace(s,face){
- const actions=$("#panel-actions"),input=$("#receiver-input"),mode=$("#receiver-mode");
+ const actions=$("#panel-actions"),input=$("#receiver-input");
  const on=s.connected&&s.power==="on",off=s.connected&&s.power==="standby";
  $(".rz-receiver").dataset.mode=on&&s.pure_audio?"pure":"";
  const live=key=>document.querySelector('[data-remote="'+key+'"]');
@@ -125,7 +126,7 @@ function updateReceiverFace(s,face){
   if(key==="power"){
    b.disabled=(!on&&!off)||$(on?"#power-off":"#power-on").disabled;
    b.title=on?"Standby":"Power On";
-  }else if(key==="mode")b.disabled=mode.disabled;
+  }else if(key==="mode")b.disabled=live("movie").disabled;
   else if(key==="volume"||key==="dimmer"){
    b.disabled=live("volume-up").disabled;
    if(key==="dimmer"){
@@ -145,22 +146,18 @@ function updateReceiverFace(s,face){
   b.setAttribute("aria-pressed",String(on&&s.active===id));
  }
  $("#input-trigger").disabled=!on||input.disabled;
- for(const [kind,select,list] of [["input",input,$("#input-choices")],["mode",mode,$("#mode-pad")]]){
-  const signature=select.innerHTML+(select.dataset.source||"");
-  if(list.dataset.options!==signature){
-   if(kind==="mode"&&list.dataset.source!==select.dataset.source&&!list.hidden)face.close();
-   list.dataset.source=select.dataset.source||"";
-   list.dataset.options=signature;
-   list.replaceChildren(...Array.from(select.options).filter(o=>o.value&&!o.disabled).map(o=>{
-    const b=document.createElement("button");
-    b.type="button";b.className="choice";b.dataset.choice=o.value;b.dataset.kind=kind;
-    b.textContent=o.textContent;b.setAttribute("role","radio");return b;
-   }));
-  }
-  for(const b of list.children){
-   b.disabled=select.disabled||!on;
-   b.setAttribute("aria-checked",String(b.dataset.choice===select.value));
-  }
+ const list=$("#input-choices");
+ if(list.dataset.options!==input.innerHTML){
+  list.dataset.options=input.innerHTML;
+  list.replaceChildren(...Array.from(input.options).filter(o=>o.value&&!o.disabled).map(o=>{
+   const b=document.createElement("button");
+   b.type="button";b.className="choice";b.dataset.choice=o.value;
+   b.textContent=o.textContent;b.setAttribute("role","radio");return b;
+  }));
+ }
+ for(const b of list.children){
+  b.disabled=input.disabled||!on;
+  b.setAttribute("aria-checked",String(b.dataset.choice===input.value));
  }
  if(!on)face.close();
 }
