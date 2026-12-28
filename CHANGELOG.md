@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.46: Added an interactive TX-RZ50 panel with live input and listening-mode menus, volume and mute, and a native receiver dimmer button. Zoom display shows the existing remote and audio details. Moved dashboard appearance controls below the panel or listening-mode selector.
+
 - 0.2.45: During receiver wake-up, OCD sends Power On once and retries missing status on the existing connection. The dashboard and wireless mirror can show the receiver’s display before audio is ready. A lost connection still triggers reconnect.
 
 - 0.2.44: Moved Dynamic Input to Input Management and the AUTO STBY fallback to the bottom of Core Options. Both pages now have Save Settings at the top. Reduced repetitive Live Logs entries, used the OCD icon in the sidebar, and renamed the dashboard panel and wireless modes. Both displays share five fonts and 5% brightness menus. Wireless dimming also uses 5% menus. The wireless splash now plays before standby blackout.

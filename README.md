@@ -15,7 +15,7 @@ OCD mirrors your Onkyo receiver’s front panel in a browser. Use a phone, table
 
 ## Using OCD
 
-- **Dashboard:** See the **Emulated Receiver Display**, audio format, listening mode and output channels. Control the main zone, including power, input, volume and listening mode. **Pause** stops receiver monitoring and controls. **Resume** reconnects. Neither changes the naming setting.
+- **Dashboard:** Use the full receiver panel for main-zone controls. Select **Zoom display** for the larger readout, remote, input and listening-mode lists, and audio details. **Pause** stops receiver monitoring and controls. **Resume** reconnects. Neither changes the naming setting.
 - **Audio polling:** When the receiver sends no audio updates, OCD checks the format even with automatic naming off. Set **Settings → Core Options → Audio polling interval** to 2–60 seconds (default 2).
 - **Wireless Display:** Open `/display` and choose **Mirror Dashboard**, **Listening Mode**, **Audio Codec** or **INFO - Input Format**. Mirror follows the receiver’s volume line regardless of the hide-volume setting. Optional **Dimmer integration** follows the receiver’s DIMMER button with separate settings for Bright, Dim and Dark. A two-second splash plays on power-on and before standby blackout.
 - **Both displays:** Choose from the same five fonts. **Show Empty Characters** adds dim dots without resizing or moving lit text. **Inactive Icon Brightness** controls those dots and inactive indicators. Choose 0–100% in 5% steps. At zero, both are hidden.

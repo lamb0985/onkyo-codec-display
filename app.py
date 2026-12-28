@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-VERSION = "0.2.45"
+VERSION = "0.2.46"
 SESSION_SECONDS = 43200
 SESSION_COOKIE = "ocd_session"
 MAX_SESSIONS = 256
@@ -26,7 +26,7 @@ CONFIG = Path(os.getenv("CONFIG_DIR", "/config"))
 SELECTORS = {"10": ("BD ", "BD/DVD"), "01": ("CBL", "CBL/SAT"), "02": ("GAM", "GAME"), "11": ("STB", "STRM BOX"), "05": ("PC ", "PC"), "03": ("AUX", "AUX"), "12": ("TV ", "TV"), "23": ("CD ", "CD"), "22": ("PHO", "PHONO")}
 CONTROL_INPUTS = {**{id: factory for id, (_, factory) in SELECTORS.items()}, "26":"TUNER", "2B":"NET", "2E":"BLUETOOTH"}
 REMOTE_KEYS = {
-    "mute":"AMTTG", "quick":"OSDQUICK", "info":"DIFTG", "setup":"OSDMENU",
+    "dimmer":"DIMDIM", "mute":"AMTTG", "quick":"OSDQUICK", "info":"DIFTG", "setup":"OSDMENU",
     "up":"OSDUP", "down":"OSDDOWN", "left":"OSDLEFT", "right":"OSDRIGHT",
     "enter":"OSDENTER", "return":"OSDEXIT",
     "input-down":"SLIDOWN", "input-up":"SLIUP",
@@ -2351,6 +2351,7 @@ def handler(manager):
             files={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript"),"/banner.png":("banner.png","image/png")}
             files.update({"/display":("display.html","text/html; charset=utf-8"),
                           "/panel.js":("panel.js","application/javascript"),
+                          "/receiver.js":("receiver.js","application/javascript"),
                           "/display.js":("display.js","application/javascript"),
                           "/vfd.js":("vfd.js","application/javascript"),
                           "/display.css":("display.css","text/css")})

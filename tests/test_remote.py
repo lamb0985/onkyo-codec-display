@@ -52,6 +52,15 @@ class RemoteTest(unittest.TestCase):
         self.assertIsNone(m.control_request)
         r.transmit.assert_called_once_with("MVLDOWN")
 
+    def test_front_panel_dimmer_uses_native_cycle_only(self):
+        wireless = self.store.wireless.copy()
+        r = Mock()
+        self.press("dimmer")
+        self.manager.process_control(r, self.store.settings)
+        r.transmit.assert_called_once_with("DIMDIM")
+        self.assertEqual(self.store.wireless, wireless)
+        self.assertIsNone(self.manager.control_request)
+
     def test_readback(self):
         status = self.manager.status
         status["display"] = "Surround -32.0"

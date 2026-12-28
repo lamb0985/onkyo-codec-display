@@ -13,7 +13,9 @@
 
 ### Dashboard and wireless display
 
-The dashboard uses the receiver's reported display line and indicators. The main-zone remote supports power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game shortcuts. The listening-mode list follows the detected source; receiver configuration can further restrict it. OCD reports unconfirmed requests. It does not control Zones 2 and 3.
+The full receiver view uses the reported display line and indicators. Click an available input directly or hover over the arrow above the inputs for the list and SEL controls. Tap the arrow on touchscreens. Click the listening-mode dial for compatible modes or the volume dial for −, Mute and +. Popups fade after two seconds of inactivity. The blue LED indicates Pure Audio. **Dimmer** cycles the receiver's own brightness; it does not change wireless preferences.
+
+Select **Zoom display** to see the larger readout, selectors, audio details and remote. Appearance controls sit below the receiver or, in zoom, below Listening Mode. Select **Full Receiver** to return. The main-zone remote supports power, mute, volume, input, Setup, Quick Menu, Info, navigation and Movie/TV, Music and Game shortcuts. The listening-mode list follows the detected source; receiver configuration can further restrict it. OCD reports unconfirmed requests. It does not control Zones 2 and 3.
 
 **Pause** stops receiver monitoring and controls. **Resume** reconnects without changing the naming switch. To monitor without automatic writes, turn off **Enable Dynamic Input Naming**. The dashboard offers five fonts and saves appearance in the current browser. The separate volume meter has been removed; receiver volume text and volume keys remain.
 

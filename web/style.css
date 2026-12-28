@@ -149,3 +149,73 @@
 .panel-heading .row{margin:0}
 .display-options .wireless-wrap [hidden]{display:none}
 .display-options select{max-width:100%}
+
+/* TX-RZ50 dashboard: the same display strip in both views. */
+.rz-stage{position:relative;background:#0c0e13;border-radius:9px;border:1px solid #454855;z-index:1}
+.rz-receiver{position:relative;width:100%;aspect-ratio:2024/832;isolation:isolate}
+.rz-receiver>canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+.rz-receiver [hidden],.rz-stage [hidden]{display:none}
+.rz-receiver .glass{position:absolute;left:34.6344%;top:26.6827%;width:30.7312%;height:13.101%;background:linear-gradient(110deg,#171819,#181819 53%,#19191b);border-radius:2%;box-shadow:0 0 2px #151519}
+.rz-receiver .glass:after{content:"";position:absolute;inset:0;background:linear-gradient(172deg,#ffffff05,#ffffff00 40%);pointer-events:none}
+.rz-receiver .surface{position:absolute;inset:0;pointer-events:none}
+#front-panel.surface .display.rz50{position:absolute;left:35.4%;top:29.5673%;width:29.2%;height:auto;box-sizing:border-box;border:none;margin:0;background:none;box-shadow:none;overflow:visible;border-radius:0;--indicator-color:#a4edb3}
+.rz-receiver .pure-led{position:absolute;left:9.2885%;top:32.4519%;width:.692%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#141618 15%,#272932 59%,#090b0d 71%);box-shadow:0 0 1px #000}
+.rz-receiver[data-mode=pure] .pure-led{background:radial-gradient(circle,#e3fbff 0 21%,#86caff 33%,#3c78ff 61%,#1d35a0 78%);box-shadow:0 0 3px #56aaff,0 0 8px #3774ff,0 0 14px #1d42ffa1}
+.rz-stage{container-type:inline-size}
+.rz-stage.zoom,.rz-stage.zoom .rz-receiver{display:contents}
+.rz-stage.zoom :is(canvas#receiver-art,.glass,.pure-led,#panel-actions){display:none}
+#receiver-art{border-radius:8px}
+#front-panel.surface .display.rz50{background-color:#0005}
+#front-panel.surface .display.rz50.blackout{background:#000}
+#front-panel.surface .vfd{filter:drop-shadow(0 0 .28cqw #6efa9d70)}
+#receiver-control-panel[hidden],.stats[hidden],#receiver-message[hidden]{display:none}
+#dashboard-appearance{margin-top:14px;justify-content:flex-end;min-width:0}
+#dashboard-appearance label{display:flex;align-items:center;gap:6px;margin:0;max-width:100%}
+#dashboard-appearance select{width:auto;padding:6px 8px;min-height:32px}
+.receiver-selectors #dashboard-appearance{margin:0;justify-content:flex-start}
+#dashboard-appearance .field{min-width:0}
+#dashboard-appearance .help-label{flex-wrap:wrap}
+#dashboard-appearance .wireless-wrap label{flex-wrap:nowrap}
+#dashboard-appearance .wireless-wrap input{flex:none}
+#dashboard-appearance .wireless-wrap{min-width:0;flex-wrap:nowrap}
+#dashboard-appearance .wireless-wrap span{overflow-wrap:anywhere}
+#receiver-view{padding:7px 12px;font-size:13px}
+#panel-actions button:disabled{cursor:default}
+#input-trigger:disabled{opacity:0}
+.rz-hit,.rz-pad{position:absolute;transform:translate(-50%,-50%);z-index:2}
+.rz-hit{border:0;background:transparent;box-shadow:none;min-width:0;min-height:0;padding:0;border-radius:50%;touch-action:manipulation}
+.rz-hit:hover,.rz-hit:focus-visible,.rz-hit[aria-expanded=true]{background:#b69aff18;outline:1px solid #c9b3ff;outline-offset:1px}
+.rz-hit:disabled{cursor:default;opacity:0}
+.rz-pad{display:flex;align-items:center;gap:clamp(3px,.4cqw,7px);padding:clamp(4px,.5cqw,8px);background:#191a24f5;border:1px solid #69647d;box-shadow:0 4px 16px #000a;border-radius:12px;z-index:3;font-size:clamp(11px,1.05cqw,16px);white-space:nowrap}
+.rz-pad button{box-sizing:border-box;padding:0 .65em;min-width:clamp(30px,3.2cqw,48px);min-height:clamp(33px,3.4cqw,49px);background:#353645;color:#f4f4fa;border:1px solid #53566a;border-radius:7px;font:inherit;font-weight:600}
+.rz-pad button:hover,.rz-pad button:focus-visible{background:#514267;outline:1px solid #bd93f9}
+.rz-pad button[aria-pressed=true]{color:#101016;background:#ffb86c}
+.rz-pad .step{font-size:1.5em;padding:0}
+.rz-pad .sel-label{color:#c4c4d2;font-size:.88em;font-weight:600;padding:0 .35em}
+.rz-pad{opacity:1;transition:opacity .16s ease-out;z-index:5}
+.rz-pad.fading{opacity:0;pointer-events:none!important}
+#volume-pad{left:87.697628%;top:67.788462%}
+#input-bank{position:absolute;left:78.8043478%;top:13.1009615%;width:17.7865613%;height:26.6826923%;z-index:3;pointer-events:none}
+#input-bank .rz-hit[data-input]{pointer-events:auto}
+#input-bank .rz-hit[data-input]:hover,#input-bank .rz-hit[data-input]:focus-visible{outline:1px solid #c4aff4;background:#bea5f518}
+#input-bank .rz-hit[data-input][aria-pressed=true]{box-shadow:0 0 0 1px #b999ff}
+#input-trigger{position:absolute;left:0;bottom:100%;width:100%;height:clamp(18px,3cqw,34px);border-radius:0;transform:none;outline:0;background:none;pointer-events:auto}
+#input-trigger:focus-visible{outline:1px solid #c8b7ef}
+#input-trigger:after{content:"";position:absolute;left:50%;bottom:5px;transform:translateX(-50%);border:4px solid transparent;border-bottom-color:#c9c2d9}
+#input-trigger[aria-expanded=true]:after{opacity:0}
+#input-pad,#mode-pad{display:block;padding:4px;transform:translateX(-50%);width:clamp(148px,13cqw,214px);max-width:95cqw;max-height:min(42vh,285px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:9px;white-space:normal}
+#input-pad{left:87.697628%;bottom:87%;top:auto}
+#mode-pad{left:6.768775%;top:86.3%}
+.rz-pad .choice{overflow-wrap:anywhere;display:block;text-align:left;width:100%;padding:6px 9px;min-height:30px;font-size:13px;font-weight:500;background:none;border:0;border-radius:5px;color:#f1f0f9}
+.rz-pad .choice[aria-checked=true]{color:#e6d7ff;background:#503e70}
+.rz-pad .choice:hover,.rz-pad .choice:focus-visible{background:#63527f;outline:0}
+.rz-pad .choice[aria-checked=true]:after{content:"✓";float:right}
+#input-pad .sel-row{display:flex;gap:4px;align-items:center;justify-content:space-between;margin:1px 0 4px}
+#input-pad .sel-row button{min-height:28px;min-width:34px}
+@container (max-width:1120px){#mode-pad{left:max(6.768775%,79px)}}
+@container (max-width:640px){
+ #input-pad{left:min(87.697628%,calc(100% - 79px))}
+ #volume-pad{left:min(87.697628%,calc(100% - 79px));gap:3px;padding:4px}
+ #volume-pad button{min-width:29px;min-height:32px;padding:0 4px}
+}
+@media(prefers-reduced-motion:reduce){.rz-pad{transition:none}}

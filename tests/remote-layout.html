@@ -37,12 +37,38 @@ frame.onload=async()=>{
   await new Promise((resolve,reject)=>{panel.onload=resolve;panel.onerror=reject;d.body.append(panel)});
   const vfd=d.createElement("script");vfd.src="vfd.js";
   await new Promise((resolve,reject)=>{vfd.onload=resolve;vfd.onerror=reject;d.body.append(vfd)});
+  const receiver=d.createElement("script");receiver.src="receiver.js";
+  await new Promise((resolve,reject)=>{receiver.onload=resolve;receiver.onerror=reject;d.body.append(receiver)});
   const script=d.createElement("script");
   script.src="app.js";
   await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;d.body.append(script)});
   const box=selector=>d.querySelector(selector).getBoundingClientRect();
   const fontControl=d.querySelector("#dashboard-font");
   check(fontControl.options.length===5,"Dashboard font menu");
+  const view=d.querySelector("#receiver-view");
+  check(d.querySelector("#receiver-control-panel").hidden&&d.querySelector(".stats").hidden,"Full view hides remote");
+  check(d.querySelectorAll("#input-bank [data-input]").length===12&&!d.querySelector(".input-frame"),"Input buttons only");
+  check(w.getComputedStyle(d.querySelector("[data-input='10']")).borderRadius==="50%","Round input hit targets");
+  check(d.querySelector("#input-bank").querySelector("[data-input='10']").getAttribute("aria-pressed")==="true","Active input");
+  d.querySelector('[data-key="volume"]').click();
+  check(!d.querySelector("#volume-pad").hidden,"Volume dial");
+  d.querySelector('[data-key="mode"]').click();
+  check(d.querySelector("#volume-pad").hidden&&d.querySelectorAll("#mode-pad .choice").length===2,"Source mode list");
+  d.querySelector("#input-trigger").dispatchEvent(new w.PointerEvent("pointerenter",{pointerType:"mouse"}));
+  check(!d.querySelector("#input-pad").hidden&&d.querySelector("#input-choices .choice").textContent==="Volume","Input hover");
+  d.querySelector('[data-key="dimmer"]').click();
+  check(commands.length===1&&commands[0].value==="dimmer"&&edits.length===0,"Receiver dimmer only");
+  commands.length=0;
+  for(const width of sizes){
+   frame.style.width=width+"px";
+   const panel=box(".rz-stage"),options=box("#dashboard-appearance"),dial=box('[data-key="volume"]');
+   check(panel.bottom<=options.top&&Math.abs(options.right-panel.right)<1,"Full settings at "+width);
+   check(Math.abs((dial.left+dial.right)/2-panel.left-1-(panel.width-2)*1775/2024)<1,"Volume alignment");
+   check(Math.abs((dial.top+dial.bottom)/2-panel.top-1-(panel.height-2)*564/832)<1,"Volume height");
+   check(d.querySelector("#front-panel .vfd").width>0,"Full readout");
+  }
+  view.click();
+  check(!d.querySelector("#receiver-control-panel").hidden&&!d.querySelector(".stats").hidden,"Zoom remote and stats");
   check(w.getComputedStyle(d.querySelector("#front-panel .rz50")).backgroundColor==="rgb(0, 0, 0)","Dashboard black");
   const dolby=d.querySelector("#front-panel [data-indicator=DOLBY]");
   check(dolby.classList.contains("lit")&&!dolby.querySelector("rect")&&
@@ -65,9 +91,9 @@ frame.onload=async()=>{
   for(const width of sizes){
    frame.style.width=width+"px";w.dispatchEvent(new w.Event("resize"));
    const display=box("#front-panel"),input=box("#receiver-input"),mode=box("#receiver-mode"),brightnessBox=box("#dashboard-brightness"),keys=box(".remote-keys");
-   check(display.bottom<=keys.top && input.bottom<mode.top && brightnessBox.bottom<=display.top,"Stack at "+width);
+   check(display.bottom<=keys.top && input.bottom<mode.top && brightnessBox.top>=mode.bottom,"Stack at "+width);
    check(input.right<=keys.left && keys.right<=display.right,"Remote placement at "+width);
-   check(brightnessBox.width>0&&brightnessBox.right<=display.right&&box("#dashboard-show-empty").bottom<=display.top,"Display controls at "+width);
+   check(brightnessBox.width>0&&brightnessBox.right<=input.right&&box("#dashboard-show-empty").top>=mode.bottom&&box("#dashboard-font").top>=mode.bottom,"Display controls at "+width);
    check(d.querySelector(".remote").scrollWidth<=d.querySelector(".remote").clientWidth,"Remote overflow at "+width);
    const cells=[...d.querySelectorAll(".remote-keys>*")];
    check(cells.length===21,"Incorrect key count");
@@ -76,6 +102,9 @@ frame.onload=async()=>{
     check(cell.scrollWidth<=cell.clientWidth+1,"Key overflow at "+width+": "+cell.textContent);
    });
   }
+  view.click();
+  check(d.querySelector("#receiver-control-panel").hidden&&d.querySelector("#dashboard-font")===fontControl,"Same options in both views");
+  view.click();
   d.querySelector('[data-remote="volume-up"]').click();
   check(commands.length===1&&commands[0].action==="remote"&&commands[0].value==="volume-up","Remote dispatch");
   sample.status.display="Surround -31.5";sample.status.volume_db="-31.5";sample.status.muted=true;
