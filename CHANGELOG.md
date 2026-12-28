@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.48: Centered and enlarged the Full Receiver display proportionally to fit the black glass. Zoom display now has the same black surround. Wireless display is unchanged.
+
 - 0.2.47: Fixed dashboard menus remaining visible after closing. The listening dial now opens Movie/TV, Music and Game shortcuts. Removed SEL steps from the full-panel input list. Zoom retains the full listening-mode selector.
 
 - 0.2.46: Added an interactive TX-RZ50 panel with live input and listening-mode menus, volume and mute, and a native receiver dimmer button. Zoom display shows the existing remote and audio details. Moved dashboard appearance controls below the panel or listening-mode selector.

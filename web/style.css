@@ -44,7 +44,9 @@
 .display.rz50{position:relative;container-type:inline-size;width:100%;aspect-ratio:579/68;text-align:center}
 .rz50 .rz50-face{position:absolute;inset:0;pointer-events:none}
 /* The dashboard frame surrounds, rather than compresses, the 579:68 strip. */
-#front-panel .display.rz50{box-sizing:content-box;width:calc(100% - 2px)}
+/* Match the black glass surround in the standalone dashboard readout. */
+#front-panel:not(.surface){background:#000;border-radius:8px;padding-block:2.89%;margin-bottom:16px}
+#front-panel .display.rz50{border:0;margin:0}
 .rz50 .indicator{position:absolute}
 .rz50 .lamp{display:block;width:100%;height:100%;color:#51615a}
 #front-panel .lamp:not(.lit){color:#50655a;opacity:calc(var(--inactive-opacity,0) * 3)}
@@ -155,17 +157,16 @@
 .rz-receiver{position:relative;width:100%;aspect-ratio:2024/832;isolation:isolate}
 .rz-receiver>canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
 .rz-receiver [hidden],.rz-stage [hidden],#panel-actions .rz-pad[hidden]{display:none}
-.rz-receiver .glass{position:absolute;left:34.6344%;top:26.6827%;width:30.7312%;height:13.101%;background:linear-gradient(110deg,#171819,#181819 53%,#19191b);border-radius:2%;box-shadow:0 0 2px #151519}
-.rz-receiver .glass:after{content:"";position:absolute;inset:0;background:linear-gradient(172deg,#ffffff05,#ffffff00 40%);pointer-events:none}
+.rz-receiver{--glass-left:34.6344%;--glass-width:30.7312%;--glass-center:33.2332%}
+.rz-receiver .glass{position:absolute;left:var(--glass-left);top:var(--glass-center);transform:translateY(-50%);width:var(--glass-width);height:13.101%;background:#000;border-radius:2%}
 .rz-receiver .surface{position:absolute;inset:0;pointer-events:none}
-#front-panel.surface .display.rz50{position:absolute;left:35.4%;top:29.5673%;width:29.2%;height:auto;box-sizing:border-box;border:none;margin:0;background:none;box-shadow:none;overflow:visible;border-radius:0;--indicator-color:#a4edb3}
+#front-panel.surface .display.rz50{position:absolute;left:var(--glass-left);top:var(--glass-center);transform:translateY(-50%);width:var(--glass-width);height:auto;box-sizing:border-box;border:none;margin:0;background:none;box-shadow:none;overflow:visible;border-radius:0;--indicator-color:#a4edb3}
 .rz-receiver .pure-led{position:absolute;left:9.2885%;top:32.4519%;width:.692%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#141618 15%,#272932 59%,#090b0d 71%);box-shadow:0 0 1px #000}
 .rz-receiver[data-mode=pure] .pure-led{background:radial-gradient(circle,#e3fbff 0 21%,#86caff 33%,#3c78ff 61%,#1d35a0 78%);box-shadow:0 0 3px #56aaff,0 0 8px #3774ff,0 0 14px #1d42ffa1}
 .rz-stage{container-type:inline-size}
 .rz-stage.zoom,.rz-stage.zoom .rz-receiver{display:contents}
 .rz-stage.zoom :is(canvas#receiver-art,.glass,.pure-led,#panel-actions){display:none}
 #receiver-art{border-radius:8px}
-#front-panel.surface .display.rz50{background-color:#0005}
 #front-panel.surface .display.rz50.blackout{background:#000}
 #front-panel.surface .vfd{filter:drop-shadow(0 0 .28cqw #6efa9d70)}
 #receiver-control-panel[hidden],.stats[hidden],#receiver-message[hidden]{display:none}
