@@ -58,6 +58,8 @@ frame.onload=async()=>{
   check(!d.querySelector("#input-pad").hidden&&d.querySelector("#input-choices .choice").textContent==="Volume","Input hover");
   d.querySelector('[data-key="dimmer"]').click();
   check(commands.length===1&&commands[0].value==="dimmer"&&edits.length===0,"Receiver dimmer only");
+  // Finish the mocked DIM request before testing a second momentary key.
+  await new Promise(resolve=>setTimeout(resolve,0));
   commands.length=0;
   for(const width of sizes){
    frame.style.width=width+"px";
