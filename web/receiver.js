@@ -126,7 +126,14 @@ function updateReceiverFace(s,face){
    b.disabled=(!on&&!off)||$(on?"#power-off":"#power-on").disabled;
    b.title=on?"Standby":"Power On";
   }else if(key==="mode")b.disabled=mode.disabled;
-  else if(key==="volume"||key==="dimmer")b.disabled=live("volume-up").disabled;
+  else if(key==="volume"||key==="dimmer"){
+   b.disabled=live("volume-up").disabled;
+   if(key==="dimmer"){
+    const level=on&&dimmerLevels.find(([code])=>code==="dim"+s.dimmer);
+    b.title=level?"Dimmer: "+level[1]:"Dimmer";
+    b.setAttribute("aria-label",b.title);
+   }
+  }
   else b.disabled=live(key).disabled;
  }
  actions.querySelector('[data-key="mute"]').setAttribute("aria-pressed",String(s.muted===true));
