@@ -46,7 +46,7 @@
 /* The dashboard frame surrounds, rather than compresses, the 579:68 strip. */
 /* Match the black glass surround in the standalone dashboard readout. */
 #front-panel:not(.surface){background:#000;border-radius:8px;padding-block:2.89%;margin-bottom:16px}
-#front-panel .display.rz50{box-sizing:content-box;width:calc(100% - 2px);border-color:#000;margin:0}
+#front-panel .display.rz50{filter:brightness(var(--dashboard-brightness,1));box-sizing:content-box;width:calc(100% - 2px);border-color:#000;margin:0}
 .rz50 .indicator{position:absolute}
 .rz50 .lamp{display:block;width:100%;height:100%;color:#51615a}
 #front-panel .lamp:not(.lit){color:#50655a;opacity:calc(var(--inactive-opacity,0) * 3)}

@@ -1,5 +1,7 @@
 # Changelog
 
+- 0.2.49: The dashboard LCD follows receiver DIMMER reports in Full Receiver and Zoom views. Estimated brightness is 100% for Bright, 50% for Dim and 25% for Dark. Wireless dimming remains independent.
+
 - 0.2.48: Centered and enlarged the Full Receiver display proportionally to fit the black glass. Zoom display now has the same black surround. Wireless display is unchanged.
 
 - 0.2.47: Fixed dashboard menus remaining visible after closing. The listening dial now opens Movie/TV, Music and Game shortcuts. Removed SEL steps from the full-panel input list. Zoom retains the full listening-mode selector.

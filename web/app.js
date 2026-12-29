@@ -252,6 +252,9 @@ function drawDashboardReadout(){
 }
 function updateDashboardPanel(s){
  const front=$("#front-panel"),markup=panelMarkup(s,{dashboard:true,brightness:dashboardDisplay.inactive_brightness});
+ // Estimated TX-RZ50 brightness, independent of wireless dimming percentages.
+ const brightness={"00":1,"01":0.5,"02":0.25}[s.dimmer]??1;
+ front.style.setProperty("--dashboard-brightness",brightness);
  const key=dashboardDisplay.show_empty+":"+markup;
  if(front.dataset.markup===key)return;
  front.innerHTML=markup;
